@@ -5,7 +5,7 @@
 [![npm](https://img.shields.io/npm/v/local402-server?label=local402-server&color=e38b5a)](https://www.npmjs.com/package/local402-server)
 [![Stellar mainnet](https://img.shields.io/badge/Stellar-mainnet%20live-e38b5a)](https://local402-mainnet.vercel.app)
 [![CI](https://github.com/DiegoPoveda01/local402/actions/workflows/ci.yml/badge.svg)](https://github.com/DiegoPoveda01/local402/actions/workflows/ci.yml)
-[![tests](https://img.shields.io/badge/tests-140%20TS%20%2B%2017%20Soroban-3fb950)](#tests)
+[![tests](https://img.shields.io/badge/tests-195%20TS%20%2B%2017%20Soroban-3fb950)](#tests)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 ### [English](README.md) · Español
@@ -23,12 +23,13 @@ sin que ninguna de las dos partes tenga que cambiar moneda a mano.
 | Dashboard (testnet) | **<https://local402.xyz>** |
 | API en vivo (Stellar mainnet) | **<https://local402-mainnet.vercel.app>** |
 | Especificación del esquema | [`docs/scheme_exact_fx_stellar.md`](docs/scheme_exact_fx_stellar.md) |
-| npm | [`local402-pricing`](https://www.npmjs.com/package/local402-pricing) · [`local402-fx`](https://www.npmjs.com/package/local402-fx) · [`local402-client`](https://www.npmjs.com/package/local402-client) · [`local402-server`](https://www.npmjs.com/package/local402-server) · [`local402-facilitator`](https://www.npmjs.com/package/local402-facilitator) · [`local402-mcp`](https://www.npmjs.com/package/local402-mcp) |
+| npm | [`local402-pricing`](https://www.npmjs.com/package/local402-pricing) · [`local402-fx`](https://www.npmjs.com/package/local402-fx) · [`local402-client`](https://www.npmjs.com/package/local402-client) · [`local402-server`](https://www.npmjs.com/package/local402-server) · [`local402-facilitator`](https://www.npmjs.com/package/local402-facilitator) · [`local402-mcp`](https://www.npmjs.com/package/local402-mcp) · [`local402-paywall`](https://www.npmjs.com/package/local402-paywall) · [`create-local402`](https://www.npmjs.com/package/create-local402) |
 | FxPay en mainnet | [`CA6Z4E55YN6LZEXBQPFCWUIMUJGAV42RLHYWWZ6SNIP4E73R2I2PUGHD`](https://stellar.expert/explorer/public/contract/CA6Z4E55YN6LZEXBQPFCWUIMUJGAV42RLHYWWZ6SNIP4E73R2I2PUGHD) |
 | Pagos reales a través de él | XLM → USDC [`0babefe1…`](https://stellar.expert/explorer/public/tx/0babefe189f2765b3198bbfdefb28c5bcad8b8bd9bc0710c78eb2776b306ac3d) y EURC → USDC [`bfe6a44d…`](https://stellar.expert/explorer/public/tx/bfe6a44d5db2a37a67552c38c75d85009f3208c95d1c22e4fd086c6e959f0a09), 2026-09-20 — cada uno entregó exactamente 0.0520721 USDC al vendedor y devolvió el input no usado |
 | Un vendedor externo cobrando con esto | [kuyfi](#alguien-más-ya-cobra-con-esto) cobra 500 CLP por escaneo — **[el flujo pagado completo en video (28 s)](https://x.com/dpoveda0/status/2107313680660812005)** · tx de testnet [`44ef0d00…`](https://stellar.expert/explorer/testnet/tx/44ef0d00b52dafd64acdb97b1c992ba62f996f7ee5a1d9c35f258d339c8abf42) |
 | Seguridad | [modelo de amenazas](docs/threat-model.md) · [revisión interna](docs/security-review.md) — sin auditoría, por eso mainnet solo liquida para el vendedor de demo y desde 0.01 USDC |
 | Sprint de octubre (terminado) | [plan del sprint](docs/sprint-plan.md): paquetes 1.0, un facilitador que cualquiera puede desplegar, la [guía de integración](docs/integration-guide.md) (seguida desde cero por alguien ajeno al proyecto, [#3](https://github.com/DiegoPoveda01/local402/issues/3)), kuyfi en 1.0 ([kuyfi#5](https://github.com/alex0tico/kuyfi/pull/5)) |
+| Sprint de noviembre (terminado) | [plan del sprint y evidencia](docs/november-sprint.md): `local402-mcp` 1.0 con presupuestos en moneda local, recibos del vendedor revisados contra la cadena, `local402-paywall` pagado desde Varial, y `npm create local402`, corrido de forma programada |
 | Build reproducible | [release](https://github.com/DiegoPoveda01/local402/releases/tag/v0.1.1_contracts_fx-pay_cli27.0.0) — wasm `69a12d89…`, byte por byte lo desplegado; [Verified Build (SEP-55) en Stellar Lab](https://lab.stellar.org/smart-contracts/contract-explorer?$=network$id=mainnet&label=Mainnet&horizonUrl=https:////horizon.stellar.org&rpcUrl=https:////mainnet.sorobanrpc.com&passphrase=Public%20Global%20Stellar%20Network%20/;%20September%202015;&smartContracts$explorer$contractId=CA6Z4E55YN6LZEXBQPFCWUIMUJGAV42RLHYWWZ6SNIP4E73R2I2PUGHD;;) |
 | Bug que encontramos y corregimos upstream | [x402#3491](https://github.com/x402-foundation/x402/issues/3491) — mainnet rechaza la tarifa que ofrece el SDK; nuestro arreglo, [x402#3503](https://github.com/x402-foundation/x402/pull/3503), ya está fusionado |
 
@@ -209,6 +210,15 @@ Para pagar de verdad, usa el botón de Varial (antes Freighter) en la sección 0
 cualquier moneda soportada, sea o no la del vendedor, y el cliente rechaza cualquier cosa por encima.
 
 ## Para partir
+
+La forma más rápida de tener tu propia ruta pagada: un comando pide un precio en tu moneda, crea las
+cuentas de testnet, escribe una app de Express y la paga dos veces, con USDC y con XLM.
+
+```bash
+npm create local402
+```
+
+Para correr el demo de este repositorio:
 
 ```bash
 npm install
@@ -401,7 +411,7 @@ y [el runbook](docs/facilitator-runbook.md) cubre llaves, fondos, recargas y rot
 ## Tests
 
 ```bash
-npm test        # 140 tests entre los paquetes (4 más necesitan testnet, ver abajo)
+npm test        # 195 tests entre los paquetes (4 más necesitan testnet, ver abajo)
 npm run typecheck
 cd contracts && cargo test    # 17 tests del contrato contra un router Soroswap simulado
 ```
@@ -421,7 +431,7 @@ que no es el `pay` de FxPay, un origen o un pagador que es el propio facilitador
 acepta, un activo, monto o destinatario distinto del que pidió el vendedor, y un deadline vencido o
 demasiado lejano.
 
-Los tests cubren el 82,93% de las sentencias de lo que se publica en npm; los conteos y la cobertura de antes
+Los tests cubren el 81% de las sentencias de los paquetes (noviembre de 2026); los conteos y la cobertura de antes
 y después del sprint de octubre están en [el plan del sprint](docs/sprint-plan.md#d4-tests-before-and-after).
 
 Otros cuatro tests construyen un payload `exact-fx` real contra testnet y lo pasan por la verificación del
@@ -499,6 +509,7 @@ proyecto la siguió desde cero el 2026-10-31 y cada paso funcionó tal como est�
 - [Find Your Way 2026: primer lugar, Track General](https://x.com/TellusCoop/status/2113397952085623215).
 - Destacado en el blog de Tellus: [De cero a cien en blockchain: Diego Poveda y Local402](https://blog.telluscoop.com/p/diego-poveda-local402) — 9 de noviembre de 2026.
 - Un Instaward en octubre de 2026, que además financió el viaje para mostrar Local402 en [HackMeridian 2026](https://www.youtube.com/watch?v=8Y8Twzy9j8c) en Lisboa.
+- Un segundo Instaward en noviembre de 2026, para el lado de quien paga: presupuestos para agentes, recibos, el paywall y `npm create local402`.
 
 ### Hoja de ruta
 
@@ -506,8 +517,9 @@ proyecto la siguió desde cero el 2026-10-31 y cada paso funcionó tal como est�
 | --- | --- | --- |
 | Sprint de octubre 2026 (terminado) | Paquetes 1.0, un facilitador que cualquiera puede desplegar, la guía de integración, más tests, y kuyfi en 1.0 | Los criterios de aceptación de [docs/sprint-plan.md](docs/sprint-plan.md) |
 | Cuando kuyfi esté listo | kuyfi en vivo en mainnet. El sprint ya agrega su destinatario a la allowlist, así que la decisión es de kuyfi ([kuyfi#2](https://github.com/alex0tico/kuyfi/issues/2)) | Hashes de mainnet de un escaneo de kuyfi pagado |
-| **Siguiente** | **Una auditoría externa de FxPay**, que el Instaward no financia. El sprint deja el código listo para auditar: [security-review.md](docs/security-review.md) para el contrato y [threat-model.md](docs/threat-model.md) para todo el camino del pago | Un informe de auditoría publicado, con cada hallazgo corregido o respondido |
-| Después de la auditoría | Abrir el facilitador de mainnet a cualquier vendedor: quitar la allowlist de destinatarios y revisar el monto mínimo | Un pago en mainnet liquidado para un vendedor que nadie agregó a mano |
+| Sprint de noviembre 2026 (terminado) | `local402-mcp` 1.0, recibos del vendedor, `local402-paywall` y `npm create local402` | Los criterios de aceptación de [docs/november-sprint.md](docs/november-sprint.md) |
+| **Siguiente (diciembre 2026, propuesto)** | **Mainnet sin pedirnos permiso.** `exact` liquida en mainnet con cualquier facilitador y sin allowlist, nuestro facilitador tiene límites duros (cuotas, un presupuesto de comisiones, un interruptor de apagado), las herramientas de noviembre corren en mainnet, el servicio queda monitoreado con alertas, y FxPay queda listo para auditar: [security-review.md](docs/security-review.md) para el contrato y [threat-model.md](docs/threat-model.md) para todo el camino del pago | Transacciones en mainnet de un vendedor que nadie agregó a mano, y un paquete de auditoría publicado |
+| Después de una auditoría externa de FxPay | Abrir `exact-fx` en el facilitador de mainnet a cualquier vendedor: quitar la allowlist de destinatarios y revisar el monto mínimo. La auditoría no la financia un Instaward | Un pago `exact-fx` en mainnet liquidado para un vendedor que nadie agregó a mano |
 | Con el facilitador abierto | 5 vendedores externos liquidando en mainnet, kuyfi primero | Contados desde los eventos `FxPaid` de FxPay en mainnet |
 | En curso | `exact-fx` propuesto upstream a x402 | La propuesta abierta; cuándo se fusiona depende de x402 |
 
