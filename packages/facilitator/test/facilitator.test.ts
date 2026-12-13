@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Keypair } from "@stellar/stellar-sdk";
 import { FX_MAINNET, FX_TESTNET } from "@local402/fx";
-import { createFacilitator, describe as startupLine, facilitatorConfig, newKeys, RateLimiter, refusal, writeKeys, type ReadinessProbe } from "../src/index.js";
+import { createFacilitator, describe as startupLine, facilitatorConfig, newKeys, RateLimiter, refusal, SpendGuard, writeKeys, type ReadinessProbe } from "../src/index.js";
 
 /** The deployable facilitator: its environment, its limits and refusals, and what /health and /ready report. */
 
@@ -77,6 +77,61 @@ describe("facilitatorConfig", () => {
       payToAllowlist: [seller],
       minAmount: 500000n,
     });
+  });
+});
+
+describe("spending limits", () => {
+  const limits = { paused: false, sellerPayments: 0, sellerFeeStroops: 0n, dailyFeeStroops: 0n, feePerSettlementStroops: 1_000_000n };
+  const other = Keypair.random().publicKey();
+
+  it("reads the kill switch, quotas and budget from the environment, bounded by default on mainnet", () => {
+    const mainnet = { FACILITATOR_PRIVATE_KEY: secret(), NETWORK: "stellar:pubnet", FX_CONTRACT: FX_MAINNET_TEST, PAY_TO: seller };
+    expect(facilitatorConfig({ FACILITATOR_PRIVATE_KEY: secret() }).spend).toEqual({ ...limits, paused: false });
+    expect(facilitatorConfig(mainnet).spend).toEqual({
+      paused: false,
+      sellerPayments: 100,
+      sellerFeeStroops: 100_000_000n,
+      dailyFeeStroops: 500_000_000n,
+      feePerSettlementStroops: 1_000_000n,
+    });
+    expect(
+      facilitatorConfig({ ...mainnet, SETTLEMENT_PAUSED: "true", SELLER_DAILY_PAYMENTS: "5", SELLER_DAILY_FEE_XLM: "0.5", DAILY_FEE_BUDGET_XLM: "2.25", FEE_PER_SETTLEMENT_XLM: "0.0100000" }).spend,
+    ).toEqual({ paused: true, sellerPayments: 5, sellerFeeStroops: 5_000_000n, dailyFeeStroops: 22_500_000n, feePerSettlementStroops: 100_000n });
+    expect(() => facilitatorConfig({ ...mainnet, SETTLEMENT_PAUSED: "yes" })).toThrow(/SETTLEMENT_PAUSED must be true or false/);
+    expect(() => facilitatorConfig({ ...mainnet, DAILY_FEE_BUDGET_XLM: "1.00000001" })).toThrow(/at most 7 decimals/);
+    expect(() => facilitatorConfig({ ...mainnet, SELLER_DAILY_PAYMENTS: "-1" })).toThrow(code("INVALID_CONFIG"));
+  });
+
+  it("refuses a seller over its daily payment quota, and only that seller, until the next UTC day", () => {
+    let now = 0;
+    const guard = new SpendGuard({ ...limits, sellerPayments: 2 }, () => now);
+    expect([guard.reserve(seller), guard.reserve(seller), guard.reserve(seller)]).toEqual([undefined, undefined, "seller_payment_quota_exceeded"]);
+    expect(guard.reserve(other)).toBeUndefined();
+    now = 86_400_000;
+    expect(guard.reserve(seller)).toBeUndefined();
+  });
+
+  it("refuses a seller over its daily fee quota", () => {
+    const guard = new SpendGuard({ ...limits, sellerFeeStroops: 2_500_000n });
+    expect([guard.reserve(seller), guard.reserve(seller), guard.reserve(seller)]).toEqual([undefined, undefined, "seller_fee_quota_exceeded"]);
+    expect(guard.reserve(other)).toBeUndefined();
+  });
+
+  it("refuses every seller once the global daily fee budget is spent", () => {
+    const guard = new SpendGuard({ ...limits, dailyFeeStroops: 2_000_000n });
+    expect([guard.reserve(seller), guard.reserve(other), guard.reserve(Keypair.random().publicKey())]).toEqual([undefined, undefined, "daily_fee_budget_exceeded"]);
+  });
+
+  it("gives back what a settlement that never reached the ledger reserved", () => {
+    const guard = new SpendGuard({ ...limits, sellerPayments: 1 });
+    expect(guard.reserve(seller)).toBeUndefined();
+    guard.release(seller);
+    expect(guard.reserve(seller)).toBeUndefined();
+    expect(guard.reserve(seller)).toBe("seller_payment_quota_exceeded");
+  });
+
+  it("stops all settlement with the kill switch", () => {
+    expect(new SpendGuard({ ...limits, paused: true }).reserve(seller)).toBe("settlement_paused");
   });
 });
 
@@ -183,6 +238,37 @@ describe("the facilitator app", () => {
     expect((await post("settle")).body.errorReason).toBe("pay_to_not_allowed");
     expect(await post("settle")).toMatchObject({ status: 429, body: { errorReason: "rate_limited" } });
     expect((await post("verify")).status).toBe(200);
+  });
+
+  it("refuses a seller over its quota before the facilitator spends a fee, and everything while paused", async () => {
+    const post = (url: string, path: string, payTo = seller) =>
+      fetch(`${url}/${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        // `upto` is a scheme nothing registered: reaching the facilitator answers 503, so a 200 refusal proves
+        // the request stopped before any scheme, RPC call or fee.
+        body: JSON.stringify({
+          paymentPayload: { x402Version: 2 },
+          paymentRequirements: { scheme: "upto", network: "stellar:testnet", payTo, asset: FX_TESTNET.xlm, amount: "1" },
+        }),
+      }).then(async (response) => ({ status: response.status, body: await response.json() }));
+
+    const limited = await start({ SELLER_DAILY_PAYMENTS: "1" }, healthy);
+    // The first settlement reaches the facilitator, fails before the ledger and gives its reservation back.
+    expect((await post(limited.url, "settle")).status).toBe(503);
+    expect((await post(limited.url, "settle")).status).toBe(503);
+    // A seller whose daily fee quota cannot cover one more settlement is refused.
+    const quota = await start({ SELLER_DAILY_FEE_XLM: "0.05", FEE_PER_SETTLEMENT_XLM: "0.1" }, healthy);
+    expect((await post(quota.url, "settle")).body.errorReason).toBe("seller_fee_quota_exceeded");
+    const budget = await start({ DAILY_FEE_BUDGET_XLM: "0.05" }, healthy);
+    expect(await post(budget.url, "settle")).toEqual({
+      status: 200,
+      body: { success: false, network: "stellar:testnet", transaction: "", errorReason: "daily_fee_budget_exceeded" },
+    });
+
+    const paused = await start({ SETTLEMENT_PAUSED: "true" }, healthy);
+    expect((await post(paused.url, "settle")).body.errorReason).toBe("settlement_paused");
+    expect(await post(paused.url, "verify")).toEqual({ status: 200, body: { isValid: false, invalidReason: "settlement_paused" } });
   });
 
   it("answers a payload that makes verification throw with a reason, not an error page", async () => {

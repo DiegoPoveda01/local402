@@ -52,10 +52,19 @@ when nobody can steal payment funds through it.
 | Use it to settle for arbitrary sellers | On mainnet, `PAY_TO_ALLOWLIST` defaults to the demo seller only (`pay_to_not_allowed`) |
 | Flood `/verify` (an RPC simulation each) or `/settle` | 60 verify and 20 settle requests per minute per client IP; `trust proxy` is set to one hop so a client cannot pick its own IP through `X-Forwarded-For` |
 | Send oversized or malformed bodies | 64 KB body limit; shape checks before the scheme runs (`invalid_request_body`, `invalid_payment_requirements`) |
+| Spend the fees through one allowlisted seller, within the rate limits | A per-seller daily quota: on mainnet 100 settlements (`SELLER_DAILY_PAYMENTS`) and 10 XLM of fees (`SELLER_DAILY_FEE_XLM`) per UTC day (`seller_payment_quota_exceeded`, `seller_fee_quota_exceeded`) |
+| Spend the fees through many sellers at once | A global daily fee budget, 50 XLM on mainnet (`DAILY_FEE_BUDGET_XLM`, `daily_fee_budget_exceeded`) |
+| Anything the limits above did not foresee | A kill switch: `SETTLEMENT_PAUSED=true` refuses every verify and settle (`settlement_paused`) with one environment change and a restart |
 
-**Residual risk.** The rate limits live in memory, so on a serverless deployment each instance counts on its
-own. The allowlist and the minimum are what actually bound the cost on mainnet. That is why both stay on
-until FxPay has an external audit.
+The quotas and the budget are checked after every other refusal and before the scheme runs, so a refused
+request spends no fee and no RPC call. A settle response does not say what it cost, so each settlement counts
+as `FEE_PER_SETTLEMENT_XLM` (0.1 XLM, the most an `exact-fx` settlement may cost): a budget can be reached
+early, never exceeded. A settlement that never reached the ledger gives its share back.
+
+**Residual risk.** The rate limits, the quotas and the budget live in memory, so on a serverless deployment
+each instance counts on its own and the real ceiling is the budget times the number of instances. They reset
+when an instance restarts. The fee keys' balances stay the hard ceiling: fund them with operating float only.
+The allowlist and the minimum stay on until FxPay has an external audit.
 
 ### Someone who steals a facilitator key
 
@@ -63,6 +72,23 @@ The keys pay fees. They cannot spend a payer's funds: the payer's authorization 
 recipient and deadline, and the facilitator only wraps it. A stolen key loses whatever XLM that key holds
 for fees. Mitigations: fund fee keys with operating float only; give each instance its own keys
 (`FACILITATOR_PRIVATE_KEYS`), so one leak is one instance; rotate by replacing the variable.
+
+### A seller that settles through another facilitator (exact-only mode)
+
+With `localRoute(price, { exactOnly: true })` and `local402Server(url, network, { apiKey, exactOnly: true })`
+a seller prices in local currency and settles stock `exact` USDC through any x402 facilitator for Stellar, such
+as OpenZeppelin's public one. Local402's facilitator, its allowlist and its limits are not involved, so no one
+adds the seller by hand, and no Local402 fee is at stake.
+
+| Attempt | Stopped by |
+| --- | --- |
+| Leak the facilitator's API key through logs | `local402Server` never repeats the key or the facilitator URL in an error, and sends the key only as `Authorization: Bearer` to that facilitator |
+| Pay a route an `exact-fx` option the facilitator cannot settle | An exact-only route advertises only `exact`, and the server registers only `exact` |
+| Misquote the local price | Unchanged: the quote is signed and `Local402Client` re-prices it against its own oracle |
+
+**Residual risk.** The seller trusts that facilitator with verification and settlement, and that
+facilitator's own limits and terms apply to its API key. A leaked key spends the seller's quota there, not
+the seller's funds: settlement still needs the payer's signature.
 
 ### Someone on the network: front-running and pool manipulation
 
@@ -94,6 +120,8 @@ and no further. It is a bounded loss the payer chose when signing, not an open o
 - **An external audit of FxPay.** It is not in the October 2026 sprint (see [sprint-plan.md](sprint-plan.md)).
   It is the next step of the README's roadmap. Until it happens, the mainnet facilitator keeps its allowlist and
   its minimum amount.
-- **A seller other than the demo on mainnet.** Adding one, such as kuyfi
-  ([kuyfi#2](https://github.com/alex0tico/kuyfi/issues/2)), is an allowlist entry, not a code change. Each
-  entry widens who can spend the facilitator's fees, so each one is added by hand.
+- **A seller other than the demo on mainnet.** It needs no change here: in exact-only mode it settles through
+  another facilitator and never touches Local402's fees. Settling `exact-fx` through Local402's facilitator is
+  an allowlist entry, such as kuyfi ([kuyfi#2](https://github.com/alex0tico/kuyfi/issues/2)), not a code
+  change. Each entry widens who can spend the facilitator's fees, so each one is added by hand, and the
+  per-seller quota bounds what each one can spend in a day.

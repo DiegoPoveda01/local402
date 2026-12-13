@@ -6,6 +6,7 @@ import { createEd25519Signer, getRpcClient } from "@x402/stellar";
 import { ExactStellarScheme } from "@x402/stellar/exact/facilitator";
 import { ChannelPool, ExactFxFacilitatorScheme, feeBumpSigner } from "@local402/fx";
 import type { FacilitatorConfig } from "./config.js";
+import { SpendGuard } from "./limits.js";
 import { readiness, rpcProbe, type Readiness, type ReadinessProbe } from "./ready.js";
 
 /** How long `/ready` reuses its last answer, so a host polling it every few seconds does not hammer the RPC. */
@@ -70,7 +71,7 @@ export interface Facilitator {
  * The Local402 facilitator as an Express app: `exact` and `exact-fx` on one Stellar network, the x402 Bazaar
  * catalog, `/health` and `/ready`. Build the config with `facilitatorConfig`; `probe` replaces the RPC in tests.
  */
-export function createFacilitator(config: FacilitatorConfig, options: { probe?: ReadinessProbe } = {}): Facilitator {
+export function createFacilitator(config: FacilitatorConfig, options: { probe?: ReadinessProbe; now?: () => number } = {}): Facilitator {
   const { network } = config;
   const rpcConfig = config.rpcUrl ? { url: config.rpcUrl } : undefined;
 
@@ -137,6 +138,7 @@ export function createFacilitator(config: FacilitatorConfig, options: { probe?: 
 
   // Verification simulates on RPC and settlement spends fees, so both are bounded, each with its own cap.
   const limiter = new RateLimiter(config.limits);
+  const spending = new SpendGuard(config.spend, options.now);
   const probe = options.probe ?? rpcProbe(getRpcClient(network, rpcConfig));
   const ready = () =>
     readiness(probe, { network, feePayers, fxContract: config.fxContract, minFeeBalanceXlm: config.minFeeBalanceXlm });
@@ -186,7 +188,8 @@ export function createFacilitator(config: FacilitatorConfig, options: { probe?: 
       return;
     }
     const { paymentPayload, paymentRequirements } = req.body ?? {};
-    const refused = refusal(req.body, config);
+    // While paused nothing settles, so a seller is not told a payment is valid and then left unpaid.
+    const refused = config.spend.paused ? "settlement_paused" : refusal(req.body, config);
     if (refused) {
       res.json({ isValid: false, invalidReason: refused });
       return;
@@ -209,7 +212,8 @@ export function createFacilitator(config: FacilitatorConfig, options: { probe?: 
       res.status(429).json({ success: false, network: paymentRequirements?.network, transaction: "", errorReason: "rate_limited" });
       return;
     }
-    const refused = refusal(req.body, config);
+    // The quotas and the budget are checked last, so a request refused for any other reason uses none of them.
+    const refused = refusal(req.body, config) ?? spending.reserve(paymentRequirements.payTo);
     if (refused) {
       res.json({ success: false, network: paymentRequirements?.network, transaction: "", errorReason: refused });
       return;
@@ -224,9 +228,12 @@ export function createFacilitator(config: FacilitatorConfig, options: { probe?: 
         result = await settle();
       }
     } catch (error) {
+      spending.release(paymentRequirements.payTo);
       res.status(503).json({ success: false, network: paymentRequirements?.network, transaction: "", errorReason: String(error) });
       return;
     }
+    // No transaction means nothing reached the ledger, so nothing was spent.
+    if (!result.success && !result.transaction) spending.release(paymentRequirements.payTo);
     console.log(`settle ${paymentRequirements?.scheme}: ${result.success ? result.transaction : result.errorReason}`);
     res.json(result);
   });
@@ -236,12 +243,16 @@ export function createFacilitator(config: FacilitatorConfig, options: { probe?: 
 
 /** The startup line: what this instance settles, without any key. */
 export function describe(config: FacilitatorConfig, feePayers: string[]): string {
-  const { network, payToAllowlist, assetAllowlist, minAmount, limits } = config;
+  const { network, payToAllowlist, assetAllowlist, minAmount, limits, spend } = config;
+  const xlm = (stroops: bigint) => (stroops ? `${Number(stroops) / 1e7} XLM` : "no limit");
   return (
     `facilitator on ${network}: ${feePayers.length} fee payer(s), ` +
     `payTo ${payToAllowlist.length ? `restricted to ${payToAllowlist.length} seller(s)` : "unrestricted"}, ` +
     `asset ${assetAllowlist.length ? `restricted to ${assetAllowlist.length} token(s)` : "unrestricted"}, ` +
     `minimum amount ${minAmount || "none"}, ` +
-    `limits ${limits.verify} verify and ${limits.settle} settle per client per minute`
+    `limits ${limits.verify} verify and ${limits.settle} settle per client per minute, ` +
+    `per seller per day ${spend.sellerPayments || "no limit on"} payments and ${xlm(spend.sellerFeeStroops)} in fees, ` +
+    `daily fee budget ${xlm(spend.dailyFeeStroops)}` +
+    (spend.paused ? ", SETTLEMENT PAUSED" : "")
   );
 }

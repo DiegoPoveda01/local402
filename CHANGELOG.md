@@ -4,6 +4,24 @@ The four packages (`local402-pricing`, `local402-fx`, `local402-client` and `loc
 version from 1.0 on. `local402-facilitator`, the facilitator kit new in 1.0, is released with them under
 the same version.
 
+## local402-server and local402-facilitator 1.4.0
+
+### Added
+
+- **Exact-only mode in `local402-server`.** `localRoute(price, { payTo, exactOnly: true })` advertises only
+  stock `exact` USDC, still priced in local currency, and `local402Server(url, network, { apiKey, exactOnly: true })`
+  registers only `exact` and sends `apiKey` as `Authorization: Bearer` on every facilitator call. A seller can
+  then settle through any x402 facilitator for Stellar, such as OpenZeppelin's public one
+  (`https://channels.openzeppelin.com/x402` on mainnet), with no Local402 facilitator and no allowlist. The key
+  is never repeated in an error.
+- **Hard limits in `local402-facilitator`.** Per-seller daily quotas (`SELLER_DAILY_PAYMENTS`,
+  `SELLER_DAILY_FEE_XLM`), a global daily fee budget (`DAILY_FEE_BUDGET_XLM`) and a kill switch
+  (`SETTLEMENT_PAUSED=true`). All are checked before the scheme runs, so a refused seller spends no fee. On
+  `stellar:pubnet` they default to 100 settlements and 10 XLM per seller and 50 XLM in all per UTC day; on
+  testnet there is no limit. Each settlement counts as `FEE_PER_SETTLEMENT_XLM` (0.1 XLM). The startup line
+  states them. See [docs/threat-model.md](docs/threat-model.md).
+- Only these two packages move to 1.4.0; the others stay on their 1.3 versions.
+
 ## create-local402 1.0.0 and local402-client 1.3.1
 
 ### Added

@@ -1,6 +1,7 @@
 import { StrKey } from "@stellar/stellar-sdk";
 import type { Network } from "@x402/core/types";
 import { FX_MAINNET, fxNetwork, Local402Error } from "@local402/fx";
+import type { SpendLimits } from "./limits.js";
 
 /** Everything a facilitator instance runs on, read once from the environment by `facilitatorConfig`. */
 export interface FacilitatorConfig {
@@ -25,6 +26,8 @@ export interface FacilitatorConfig {
   trustProxy: number;
   /** Upstash Redis over REST, where the Bazaar catalog survives restarts. Without it the catalog lives in memory. */
   catalogRedis?: { url: string; token: string };
+  /** Kill switch, per-seller daily quotas and the global daily fee budget, checked before any fee is spent. */
+  spend: SpendLimits;
 }
 
 type Env = Record<string, string | undefined>;
@@ -51,6 +54,14 @@ function whole(env: Env, name: string, fallback: number, min: number, max = Numb
     invalid(`${name} must be a whole number ${range}, got ${shown(raw)}.`);
   }
   return value;
+}
+
+/** An amount of XLM (up to 7 decimals) in stroops, or `fallback` when unset. */
+function xlm(env: Env, name: string, fallback: string): bigint {
+  const raw = env[name]?.trim() || fallback;
+  const match = /^(\d+)(?:\.(\d{1,7}))?$/.exec(raw);
+  if (!match) invalid(`${name} must be an amount of XLM with at most 7 decimals, got ${shown(raw)}.`);
+  return BigInt(match[1]) * 10_000_000n + BigInt((match[2] ?? "").padEnd(7, "0"));
 }
 
 /**
@@ -123,6 +134,18 @@ export function facilitatorConfig(env: Env = process.env): FacilitatorConfig {
   const redisUrl = env.KV_REST_API_URL?.trim() || env.UPSTASH_REDIS_REST_URL?.trim();
   const redisToken = env.KV_REST_API_TOKEN?.trim() || env.UPSTASH_REDIS_REST_TOKEN?.trim();
 
+  const paused = env.SETTLEMENT_PAUSED?.trim().toLowerCase() || "false";
+  if (!["true", "false", "1", "0"].includes(paused)) invalid(`SETTLEMENT_PAUSED must be true or false, got ${shown(paused)}.`);
+  // On mainnet a seller on the allowlist still spends this instance's XLM, so its day is bounded by default.
+  // Every settlement counts as FEE_PER_SETTLEMENT_XLM, the most an exact-fx settlement may cost (0.1 XLM).
+  const spend: SpendLimits = {
+    paused: paused === "true" || paused === "1",
+    sellerPayments: whole(env, "SELLER_DAILY_PAYMENTS", mainnet ? 100 : 0, 0),
+    sellerFeeStroops: xlm(env, "SELLER_DAILY_FEE_XLM", mainnet ? "10" : "0"),
+    dailyFeeStroops: xlm(env, "DAILY_FEE_BUDGET_XLM", mainnet ? "50" : "0"),
+    feePerSettlementStroops: xlm(env, "FEE_PER_SETTLEMENT_XLM", "0.1"),
+  };
+
   return {
     network,
     secrets,
@@ -137,5 +160,6 @@ export function facilitatorConfig(env: Env = process.env): FacilitatorConfig {
     minFeeBalanceXlm,
     trustProxy: whole(env, "TRUST_PROXY", 0, 0, 10),
     catalogRedis: redisUrl && redisToken ? { url: redisUrl, token: redisToken } : undefined,
+    spend,
   };
 }

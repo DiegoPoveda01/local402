@@ -44,12 +44,13 @@ paymentMiddleware({ "GET /weather": localRoute("50 CLP", { payTo }) }, local402S
 | `network` | `Network` | `"stellar:testnet"` | |
 | `oracle` | `FiatRateSource` | Reflector plus UF | Where the rate comes from. |
 | `quoteSecret` | `string \| false` | `LOCAL402_QUOTE_SECRET` | See [`localPrice`](#localpriceprice-options-dynamicprice). |
+| `exactOnly` | `boolean` | `false` | Offer only `exact` USDC, for a facilitator that does not settle `exact-fx`. |
 | any other `RouteConfig` field | | | `description`, `mimeType` and the rest pass through to x402. |
 
 Throws `INVALID_CONFIG`, `INVALID_PRICE`, `QUOTE_SECRET_MISSING` or `QUOTE_SECRET_WEAK` when it is called,
 not when the first request arrives.
 
-### `local402Server(facilitatorUrl?, network?): x402ResourceServer`
+### `local402Server(facilitatorUrl?, network?, options?): x402ResourceServer`
 
 A standard `x402ResourceServer` that accepts `exact` and `exact-fx` on `network` and sends verification
 and settlement to the facilitator at `facilitatorUrl`. It registers the x402 Bazaar extension, so paid
@@ -59,6 +60,20 @@ routes appear in the facilitator's `/discovery/resources`.
 | --- | --- |
 | `facilitatorUrl` | `"http://localhost:4022"` |
 | `network` | `"stellar:testnet"` |
+| `options.apiKey` | none. Sent as `Authorization: Bearer` on every facilitator call; never repeated in an error. |
+| `options.exactOnly` | `false`. Registers only `exact`. |
+
+**Exact-only mode.** With both options, a seller prices in local currency and settles through any x402
+facilitator for Stellar, such as OpenZeppelin's (key at `https://channels.openzeppelin.com/gen`), with no
+Local402 facilitator:
+
+```ts
+const server = local402Server("https://channels.openzeppelin.com/x402", "stellar:pubnet", {
+  apiKey: process.env.FACILITATOR_API_KEY,
+  exactOnly: true,
+});
+paymentMiddleware({ "GET /weather": localRoute("50 CLP", { payTo, network: "stellar:pubnet", exactOnly: true }) }, server);
+```
 
 Use the x402 hooks on the returned server. `onAfterSettle(({ requirements, result, paymentPayload }) => ...)`
 runs after each settled payment, which is where receipts come from:
