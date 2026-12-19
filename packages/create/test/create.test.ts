@@ -4,13 +4,20 @@ import { describe, expect, it, vi } from "vitest";
 import {
   APP_DEPENDENCIES,
   appFiles,
+  type Balance,
   buyerLimit,
+  checkMainnet,
   DEFAULT_DIR,
   explorer,
   friendbot,
+  FXPAY_MAINNET,
+  horizonBalances,
+  MAINNET_USDC,
+  mainnetAccounts,
   newKeys,
   parseArgs,
   step,
+  testnetAccounts,
   trustUsdc,
   usdcToBuy,
   waitFor402,
@@ -19,11 +26,11 @@ import {
 
 describe("parseArgs", () => {
   it("defaults to local402-app at 50 CLP with install", () => {
-    expect(parseArgs([])).toEqual({ dir: DEFAULT_DIR, price: "50 CLP", install: true, help: false });
+    expect(parseArgs([])).toEqual({ dir: DEFAULT_DIR, price: "50 CLP", install: true, help: false, mainnet: false });
   });
 
   it("takes a dir, a price in either form and --no-install", () => {
-    expect(parseArgs(["shop", "--price", "1.20 eur", "--no-install"])).toEqual({ dir: "shop", price: "1.20 EUR", install: false, help: false });
+    expect(parseArgs(["shop", "--price", "1.20 eur", "--no-install"])).toEqual({ dir: "shop", price: "1.20 EUR", install: false, help: false, mainnet: false });
     expect(parseArgs(["--price=0.5 UF"]).price).toBe("0.5 CLF");
     expect(parseArgs(["-h"]).help).toBe(true);
   });
@@ -32,26 +39,50 @@ describe("parseArgs", () => {
     expect(() => parseArgs(["--price", "fifty"])).toThrow(/Invalid local price/);
     expect(() => parseArgs(["--price", "0 CLP"])).toThrow(/greater than zero/);
     expect(() => parseArgs(["--price"])).toThrow(/needs a value/);
-    expect(() => parseArgs(["--mainnet"])).toThrow(/Unknown option --mainnet/);
+    expect(() => parseArgs(["--testnet"])).toThrow(/Unknown option --testnet/);
+  });
+
+  it("goes to mainnet only with --mainnet spelled exactly", () => {
+    expect(parseArgs(["--mainnet"]).mainnet).toBe(true);
+    for (const near of ["--Mainnet", "--mainnet=true", "--main-net", "--pubnet"]) {
+      expect(() => parseArgs([near])).toThrow(/Unknown option/);
+    }
   });
 });
 
 describe("appFiles", () => {
   const keys = newKeys();
-  const files = appFiles("My Shop!", "1.20 EUR", keys, "q".repeat(64));
+  const files = appFiles("My Shop!", "1.20 EUR", testnetAccounts(keys), "q".repeat(64));
 
   it("writes a runnable package with the published dependencies", () => {
     const pkg = JSON.parse(files["package.json"]);
     expect(pkg.name).toBe("my-shop");
     expect(pkg.scripts.start).toBe("node --env-file=.env --import tsx server.ts");
     expect(pkg.dependencies).toEqual(APP_DEPENDENCIES);
-    expect(appFiles("!!!", "50 CLP", keys)["package.json"]).toContain(`"name": "${DEFAULT_DIR}"`);
+    expect(appFiles("!!!", "50 CLP", testnetAccounts(keys))["package.json"]).toContain(`"name": "${DEFAULT_DIR}"`);
   });
 
   it("prices the route as the seller wrote it and runs its own facilitator", () => {
     expect(files["server.ts"]).toContain('const PRICE = "1.20 EUR";');
     expect(files["server.ts"]).toContain("createFacilitator(facilitatorConfig(");
     expect(files["server.ts"]).toContain('"GET /hello": localRoute(PRICE');
+    expect(files["server.ts"]).toContain('const NETWORK = "stellar:testnet";');
+    expect(files[".env"]).toContain("NETWORK=stellar:testnet");
+    expect(files[".env"]).not.toContain("FX_CONTRACT");
+  });
+
+  it("on mainnet writes the seller's address only, the pubnet network, the FxPay contract and a warning", () => {
+    const seller = Keypair.random().publicKey();
+    const main = appFiles("shop", "50 CLP", { payTo: seller, facilitatorSecret: keys.facilitator.secret() }, "q".repeat(64), "stellar:pubnet");
+    expect(main[".env"]).toMatch(/^# Stellar MAINNET/);
+    expect(main[".env"]).toContain(`PAY_TO=${seller}`);
+    expect(main[".env"]).toContain("NETWORK=stellar:pubnet");
+    expect(main[".env"]).toContain(`FX_CONTRACT=${FXPAY_MAINNET}`);
+    expect(main[".env"]).not.toMatch(/SELLER_SECRET|BUYER_SECRET/);
+    expect(main["server.ts"]).toContain('const NETWORK = "stellar:pubnet";');
+    expect(main["server.ts"]).toContain("local402Server(\"http://localhost:4022\", NETWORK)");
+    expect(main["README.md"]).toContain("on Stellar mainnet");
+    expect(main["README.md"]).not.toContain(keys.facilitator.secret());
   });
 
   it("keeps the secrets in a gitignored .env and out of every other file", () => {
@@ -134,8 +165,9 @@ describe("helpers", () => {
     expect(buyerLimit("0.015 UF")).toBe("0.016 CLF");
   });
 
-  it("links to stellar.expert on testnet", () => {
+  it("links to stellar.expert on the network paid on", () => {
     expect(explorer("ab")).toBe("https://stellar.expert/explorer/testnet/tx/ab");
+    expect(explorer("ab", "stellar:pubnet")).toBe("https://stellar.expert/explorer/public/tx/ab");
   });
 
   it("step logs ok, or FAIL and the step name in the error", async () => {
@@ -198,6 +230,176 @@ describe("main --no-install", () => {
     expect(events).toEqual(["install", "start", "pay USDC", "pay XLM", "stop"]);
     expect(sent[1].operations[1]).toMatchObject({ destAmount: "0.2054086" });
     expect(lines).toContain("      0.0527043 USDC");
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+});
+
+const usdc = (balance: string): Balance => ({ asset_type: "credit_alphanum4", asset_code: "USDC", asset_issuer: MAINNET_USDC.issuer, balance });
+const xlm = (balance: string): Balance => ({ asset_type: "native", balance });
+
+describe("mainnet accounts", () => {
+  const seller = Keypair.random();
+  const facilitator = Keypair.random();
+  const buyer = Keypair.random();
+  const env = { PAY_TO: seller.publicKey(), FACILITATOR_PRIVATE_KEYS: facilitator.secret(), BUYER_SECRET: buyer.secret() };
+
+  it("reads the seller's address, the facilitator and an optional buyer from the environment", () => {
+    expect(mainnetAccounts(env)).toEqual({ payTo: seller.publicKey(), facilitatorSecret: facilitator.secret(), buyerSecret: buyer.secret() });
+    expect(mainnetAccounts({ ...env, BUYER_SECRET: "" }).buyerSecret).toBeUndefined();
+  });
+
+  it("names every missing or malformed account at once", () => {
+    expect(() => mainnetAccounts({})).toThrow(/PAY_TO must be[\s\S]*FACILITATOR_PRIVATE_KEYS must be/);
+    expect(() => mainnetAccounts({ ...env, PAY_TO: seller.secret() })).toThrow(/PAY_TO must be the seller's address/);
+    expect(() => mainnetAccounts({ ...env, BUYER_SECRET: buyer.publicKey() })).toThrow(/BUYER_SECRET must be a secret key/);
+  });
+
+  const ledger = (accounts: Record<string, Balance[]>) => async (address: string) => accounts[address];
+  const accounts = mainnetAccounts(env);
+
+  it("passes when the seller trusts USDC, the facilitator has XLM for fees and the buyer has USDC", async () => {
+    const result = await checkMainnet(
+      accounts,
+      ledger({ [seller.publicKey()]: [xlm("2"), usdc("0")], [facilitator.publicKey()]: [xlm("3")], [buyer.publicKey()]: [xlm("2"), usdc("0.5")] }),
+    );
+    expect(result).toEqual({ problems: [], buyerUsdc: 0.5 });
+  });
+
+  it("says everything that is missing, account by account", async () => {
+    const missing = await checkMainnet(accounts, ledger({}));
+    expect(missing.problems).toEqual([
+      expect.stringMatching(/seller .* does not exist on mainnet/),
+      expect.stringMatching(/facilitator .* does not exist on mainnet: send it at least 3 XLM/),
+      expect.stringMatching(/buyer .* does not exist on mainnet/),
+    ]);
+    const short = await checkMainnet(
+      accounts,
+      ledger({ [seller.publicKey()]: [xlm("2")], [facilitator.publicKey()]: [xlm("2.9")], [buyer.publicKey()]: [xlm("5"), usdc("0")] }),
+    );
+    expect(short.problems).toEqual([
+      expect.stringMatching(/seller .* has no USDC trustline/),
+      expect.stringMatching(/facilitator .* holds 2.9 XLM, needs at least 3/),
+      expect.stringMatching(/buyer .* holds no USDC/),
+    ]);
+  });
+
+  it("does not take USDC from another issuer for Circle's", async () => {
+    const fake = { ...usdc("100"), asset_issuer: Keypair.random().publicKey() };
+    const { problems } = await checkMainnet({ ...accounts, buyerSecret: undefined }, ledger({ [seller.publicKey()]: [fake], [facilitator.publicKey()]: [xlm("10")] }));
+    expect(problems).toEqual([expect.stringMatching(/seller .* has no USDC trustline/)]);
+  });
+
+  it("reads balances from Horizon, an unknown account as undefined", async () => {
+    const found = vi.fn(async () => Response.json({ balances: [xlm("1")] }));
+    expect(await horizonBalances("https://h", found as unknown as typeof fetch)(seller.publicKey())).toEqual([xlm("1")]);
+    expect(found).toHaveBeenCalledWith(`https://h/accounts/${seller.publicKey()}`, expect.anything());
+    const unknown = vi.fn(async () => new Response("", { status: 404 }));
+    expect(await horizonBalances("https://h", unknown as unknown as typeof fetch)(seller.publicKey())).toBeUndefined();
+    const down = vi.fn(async () => new Response("", { status: 503 }));
+    await expect(horizonBalances("https://h", down as unknown as typeof fetch)(seller.publicKey())).rejects.toThrow(/HTTP 503/);
+  });
+});
+
+describe("main --mainnet", () => {
+  const seller = Keypair.random();
+  const facilitator = Keypair.random();
+  const buyer = Keypair.random();
+  const env = { PAY_TO: seller.publicKey(), FACILITATOR_PRIVATE_KEYS: facilitator.secret(), BUYER_SECRET: buyer.secret() };
+  const funded = { [seller.publicKey()]: [usdc("0")], [facilitator.publicKey()]: [xlm("5")], [buyer.publicKey()]: [usdc("0.2")] };
+  const noLedger: Ledger = {
+    loadAccount: async () => Promise.reject(new Error("mainnet signs nothing here")),
+    submitTransaction: async () => Promise.reject(new Error("mainnet submits nothing here")),
+  };
+
+  async function tempDir(name: string) {
+    const { mkdtempSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    return join(mkdtempSync(join(tmpdir(), "create-local402-")), name);
+  }
+
+  it("stops before writing anything, with no Friendbot, when an account is not ready", async () => {
+    const { existsSync } = await import("node:fs");
+    const { main } = await import("../src/main.js");
+    const dir = await tempDir("shop");
+    const fund = vi.fn(async () => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    await expect(
+      main([dir, "--mainnet", "--no-install"], { env, ledger: noLedger, fund, balances: async (a) => (a === seller.publicKey() ? [xlm("2")] : funded[a]), interactive: false }),
+    ).rejects.toThrow(/nothing was written:\n {2}- seller .* has no USDC trustline/);
+    expect(existsSync(dir)).toBe(false);
+    expect(fund).not.toHaveBeenCalled();
+    await expect(main([dir, "--mainnet"], { env: {}, ledger: noLedger, fund, interactive: false })).rejects.toThrow(/needs your own accounts/);
+    vi.restoreAllMocks();
+  });
+
+  it("writes a pubnet app and pays it once with USDC, signing nothing itself", async () => {
+    const { readFileSync: read } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { main } = await import("../src/main.js");
+    const dir = await tempDir("shop");
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((line: string) => void lines.push(line));
+    vi.stubGlobal("fetch", async () => new Response("", { status: 402 }));
+    const events: string[] = [];
+    const paid = { transaction: "ab".repeat(32), explorerUrl: explorer("ab".repeat(32), "stellar:pubnet") };
+    await main([dir, "--mainnet"], {
+      env,
+      ledger: noLedger,
+      balances: async (a) => funded[a],
+      interactive: false,
+      install: () => void events.push("install"),
+      startApp: () => (events.push("start"), { output: () => "", stop: () => void events.push("stop") }),
+      buyer: (payWith) => ({ quote: async () => ({ amount: "560000" }), pay: async () => (events.push(`pay ${payWith}`), paid) }) as never,
+    });
+    expect(events).toEqual(["install", "start", "pay USDC", "stop"]);
+    expect(read(join(dir, ".env"), "utf8")).toContain("NETWORK=stellar:pubnet");
+    expect(lines).toContain(`  https://stellar.expert/explorer/public/tx/${"ab".repeat(32)}`);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("refuses to pay when the buyer holds less USDC than the quote", async () => {
+    const { main } = await import("../src/main.js");
+    const dir = await tempDir("shop");
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.stubGlobal("fetch", async () => new Response("", { status: 402 }));
+    const pay = vi.fn();
+    const stop = vi.fn();
+    await expect(
+      main([dir, "--mainnet"], {
+        env,
+        ledger: noLedger,
+        balances: async (a) => (a === buyer.publicKey() ? [usdc("0.01")] : funded[a]),
+        interactive: false,
+        install: () => {},
+        startApp: () => ({ output: () => "", stop }),
+        buyer: () => ({ quote: async () => ({ amount: "560000" }), pay }) as never,
+      }),
+    ).rejects.toThrow(/holds 0.01 USDC and the route costs 0.056 USDC/);
+    expect(pay).not.toHaveBeenCalled();
+    expect(stop).toHaveBeenCalled();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("without BUYER_SECRET checks the 402 and pays nothing", async () => {
+    const { main } = await import("../src/main.js");
+    const dir = await tempDir("shop");
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.stubGlobal("fetch", async () => new Response("", { status: 402 }));
+    const buyerFn = vi.fn();
+    await main([dir, "--mainnet"], {
+      env: { ...env, BUYER_SECRET: undefined },
+      ledger: noLedger,
+      balances: async (a) => funded[a],
+      interactive: false,
+      install: () => {},
+      startApp: () => ({ output: () => "", stop: () => {} }),
+      buyer: buyerFn,
+    });
+    expect(buyerFn).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

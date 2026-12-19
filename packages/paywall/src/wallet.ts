@@ -13,6 +13,11 @@ export type SignAuthEntry = (
 export const passphrase = (network: Network) => (network === "stellar:pubnet" ? Networks.PUBLIC : Networks.TESTNET);
 const fxContractFor = (network: Network) => (network === "stellar:pubnet" ? FXPAY_MAINNET : undefined);
 
+/** Refuses a wallet on the other network before anything is signed: a mainnet page never pays from a testnet wallet, nor the reverse. */
+export function checkWalletNetwork(walletPassphrase: string, network: Network): void {
+  if (walletPassphrase !== passphrase(network)) throw new Error(`Switch Varial to ${network === "stellar:pubnet" ? "Mainnet" : "Testnet"}.`);
+}
+
 /** Signs the payer's authorization entries through the wallet: no key ever reaches the page. */
 export function walletSigner(address: string, network: Network, sign: SignAuthEntry): ClientStellarSigner {
   return {

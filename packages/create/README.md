@@ -32,7 +32,30 @@ Then `cd local402-app && npm start` runs it again. The secrets are testnet keys 
 Options: `npm create local402@latest my-shop -- --price "1.20 EUR"`, and `--no-install` to write the files
 only. A failure names the step that failed, so you know if it was Friendbot, Horizon or the app.
 
-Node 20.12 or later. Everything runs on testnet; going to mainnet is the
-[integration guide](https://github.com/DiegoPoveda01/local402/blob/main/docs/integration-guide.md).
+Node 20.12 or later.
+
+## Mainnet
+
+`--mainnet`, spelled exactly, is the only way off testnet. It creates no accounts and calls no Friendbot: it
+reads yours from the environment and checks them on the ledger before writing anything.
+
+```bash
+PAY_TO=G... FACILITATOR_PRIVATE_KEYS=S... BUYER_SECRET=S... npm create local402@latest my-shop -- --mainnet
+```
+
+- `PAY_TO`: the seller, which must already have a USDC trustline. Its secret is never asked for.
+- `FACILITATOR_PRIVATE_KEYS`: pays the network fees, so it needs at least 3 XLM. It only settles for `PAY_TO`.
+- `BUYER_SECRET` (optional): holds USDC and pays the route once, so you see a real payment. Leave it out to pay
+  nothing.
+
+If something is missing it says all of it at once and writes nothing:
+
+```text
+FAIL  mainnet accounts: seller USDC trustline, facilitator XLM
+  - facilitator GAQK… does not exist on mainnet: send it at least 3 XLM
+```
+
+The buyer's USDC is checked against the quote before it signs. More on running a facilitator on mainnet:
+[docs/facilitator.md](https://github.com/DiegoPoveda01/local402/blob/main/docs/facilitator.md).
 
 MIT

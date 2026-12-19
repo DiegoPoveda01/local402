@@ -3,7 +3,7 @@ import "./buffer.js";
 import { getNetworkDetails, isConnected, requestAccess, signAuthEntry } from "@stellar/freighter-api";
 import { formatUnits } from "@local402/fx";
 import type { PayAsset, PaywallData } from "./index.js";
-import { estimate, passphrase, payFromWallet, walletSigner } from "./wallet.js";
+import { checkWalletNetwork, estimate, payFromWallet, walletSigner } from "./wallet.js";
 
 const data = JSON.parse(document.getElementById("local402-paywall")!.textContent!) as PaywallData;
 const element = (id: string) => document.getElementById(id)!;
@@ -32,9 +32,7 @@ async function connect(): Promise<string> {
   if (!(await isConnected()).isConnected) throw new Error("Install Varial to pay from this page.");
   const access = await requestAccess();
   if (access.error) throw new Error(String(access.error.message ?? access.error));
-  if ((await getNetworkDetails()).networkPassphrase !== passphrase(data.network)) {
-    throw new Error(`Switch Varial to ${data.network === "stellar:pubnet" ? "Mainnet" : "Testnet"}.`);
-  }
+  checkWalletNetwork((await getNetworkDetails()).networkPassphrase, data.network);
   return access.address;
 }
 

@@ -6,12 +6,12 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { HTTPFacilitatorClient } from "@x402/core/server";
 import { withBazaar } from "@x402/extensions/bazaar";
-import type { Network } from "@x402/core/types";
 import { Keypair } from "@stellar/stellar-sdk";
 import { z } from "zod";
-import { FXPAY_MAINNET, type PayAsset } from "@local402/client";
+import type { PayAsset } from "@local402/client";
 import { quoteLocalPrice, ReflectorFiatOracle, UfRateSource, type LocalQuote } from "@local402/pricing";
 import { PaymentHistory } from "./history.js";
+import { networkConfig } from "./network.js";
 import { parseLimits } from "./limits.js";
 import { AgentWallet, PAY_ASSETS } from "./wallet.js";
 
@@ -50,14 +50,8 @@ if (!SECRET) {
   throw new Error("Set STELLAR_IDENTITY (a stellar-cli identity) or STELLAR_PRIVATE_KEY. See .env.example");
 }
 
-// Testnet unless mainnet is asked for by its exact name: a typo must not move real money.
-const NETWORK = (process.env.NETWORK || "stellar:testnet") as Network;
-if (NETWORK !== "stellar:testnet" && NETWORK !== "stellar:pubnet") {
-  throw new Error(`NETWORK must be stellar:testnet (the default) or stellar:pubnet, not "${process.env.NETWORK}"`);
-}
-const MAINNET = NETWORK === "stellar:pubnet";
-const fxContract = process.env.FX_CONTRACT || (MAINNET ? FXPAY_MAINNET : undefined);
-const HORIZON_URL = process.env.HORIZON_URL || (MAINNET ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
+const address = Keypair.fromSecret(SECRET).publicKey();
+const { network: NETWORK, mainnet: MAINNET, fxContract, horizonUrl: HORIZON_URL, facilitatorUrl, historyFile } = networkConfig(process.env, address);
 
 const requested = (process.env.PAY_WITH ?? "USDC").toUpperCase();
 if (!(PAY_ASSETS as readonly string[]).includes(requested)) {
@@ -67,19 +61,8 @@ const payWith = requested as PayAsset;
 const limits = parseLimits(process.env);
 // The oracle sellers price with, so a limit in pesos means what the seller means by pesos.
 const oracle = new UfRateSource(new ReflectorFiatOracle());
-const address = Keypair.fromSecret(SECRET).publicKey();
-// One history per wallet and network, so testnet spending never counts against a mainnet limit.
-const historyFile =
-  process.env.LOCAL402_HISTORY || join(homedir(), ".local402", `history-${MAINNET ? "pubnet" : "testnet"}-${address}.jsonl`);
 const wallet = new AgentWallet({ secret: SECRET, network: NETWORK, fxContract, oracle }, limits, new PaymentHistory(historyFile), payWith);
-// An explicit FACILITATOR_URL keeps local overrides working; a stranger with no config gets the hosted
-// facilitator for the network they selected.
-const bazaar = withBazaar(
-  new HTTPFacilitatorClient({
-    url: process.env.FACILITATOR_URL ||
-      (MAINNET ? "https://local402-mainnet.vercel.app/facilitator" : "https://local402.vercel.app/facilitator"),
-  }),
-);
+const bazaar = withBazaar(new HTTPFacilitatorClient({ url: facilitatorUrl }));
 
 const text = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] });
 const failure = (error: unknown) => ({

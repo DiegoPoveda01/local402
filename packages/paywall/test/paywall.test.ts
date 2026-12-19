@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Keypair } from "@stellar/stellar-sdk";
+import { Keypair, Networks } from "@stellar/stellar-sdk";
 import type { PaymentRequired, PaymentRequirements } from "@x402/core/types";
 import { ExactStellarScheme } from "@x402/stellar/exact/client";
-import { ExactFxClientScheme, FX_SCHEME, FX_TESTNET } from "@local402/fx";
+import { FXPAY_MAINNET } from "@local402/client";
+import { ExactFxClientScheme, FX_MAINNET, FX_SCHEME, FX_TESTNET } from "@local402/fx";
 import type { FiatRateSource } from "@local402/pricing";
 import { local402Paywall, PAYWALL_SCRIPT, payableAssets, type PaywallData } from "../src/index.js";
-import { estimate, payFromWallet, walletSigner, type SignAuthEntry } from "../src/wallet.js";
+import { checkWalletNetwork, estimate, payFromWallet, walletSigner, type SignAuthEntry } from "../src/wallet.js";
 
 // 1 CLP = 0.00105408590567 USD, so 500 CLP = 5270430 USDC units.
 const oracle: FiatRateSource = {
@@ -132,5 +133,76 @@ describe("paying from the wallet", () => {
 
   it("shows the USDC amount as it is", async () => {
     await expect(estimate("USDC", "stellar:testnet", USDC, "5270430")).resolves.toBe("0.527043");
+  });
+});
+
+describe("on mainnet", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const exactMain: PaymentRequirements = { ...exact, network: "stellar:pubnet", asset: FX_MAINNET.usdc.contract };
+  const fxMain: PaymentRequirements = {
+    ...exactMain,
+    scheme: FX_SCHEME,
+    extra: { local402, areFeesSponsored: true, fxContract: FXPAY_MAINNET, sendAssets: [FX_MAINNET.xlm, FX_MAINNET.eurc.contract] },
+  };
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64");
+  function seller(accepts: PaymentRequirements[]) {
+    vi.stubGlobal("fetch", async () => new Response("{}", { status: 402, headers: { "PAYMENT-REQUIRED": encode(required(accepts)) } }));
+  }
+  const wallet = () => {
+    const sign = vi.fn<SignAuthEntry>(async () => ({ signedAuthEntry: "c2lnbmVk" }));
+    return { sign, signer: walletSigner(Keypair.random().publicKey(), "stellar:pubnet", sign) };
+  };
+
+  it("the page pays on the network the route asks for", () => {
+    expect(embedded(local402Paywall().generateHtml(required([exactMain, fxMain]))).network).toBe("stellar:pubnet");
+  });
+
+  it("refuses Varial on the other network, in both directions", () => {
+    expect(() => checkWalletNetwork(Networks.TESTNET, "stellar:pubnet")).toThrow("Switch Varial to Mainnet.");
+    expect(() => checkWalletNetwork(Networks.PUBLIC, "stellar:testnet")).toThrow("Switch Varial to Testnet.");
+    expect(() => checkWalletNetwork(Networks.PUBLIC, "stellar:pubnet")).not.toThrow();
+  });
+
+  it("asks Varial to sign with the mainnet passphrase", async () => {
+    const { sign, signer } = wallet();
+    await signer.signAuthEntry("entry");
+    expect(sign).toHaveBeenCalledWith("entry", { networkPassphrase: Networks.PUBLIC, address: signer.address });
+  });
+
+  it.each([
+    ["XLM", FX_MAINNET.xlm],
+    ["EURC", FX_MAINNET.eurc.contract],
+  ] as const)("swaps %s through Local402's mainnet FxPay contract", async (payWith, sendAsset) => {
+    seller([exactMain, fxMain]);
+    const signing = new Error("signing");
+    let options: { fxContract: string; sendAsset: string } | undefined;
+    vi.spyOn(ExactFxClientScheme.prototype, "createPaymentPayload").mockImplementation(async function (this: ExactFxClientScheme) {
+      options = (this as unknown as { options: typeof options }).options;
+      throw signing;
+    });
+    await expect(payFromWallet(URL, { signer: wallet().signer, network: "stellar:pubnet", payWith, maxPrice: "510 CLP", oracle })).rejects.toBe(signing);
+    expect(options).toMatchObject({ fxContract: FXPAY_MAINNET, sendAsset });
+  });
+
+  it("does not pay a testnet route from a mainnet wallet, before it is asked to sign", async () => {
+    seller([exact, fx]);
+    const { sign, signer } = wallet();
+    await expect(payFromWallet(URL, { signer, network: "stellar:pubnet", payWith: "USDC", maxPrice: "510 CLP", oracle })).rejects.toMatchObject({
+      code: "NO_PAYMENT_OPTION",
+    });
+    expect(sign).not.toHaveBeenCalled();
+  });
+
+  it("refuses a mainnet swap through any FX contract but Local402's, before it is asked to sign", async () => {
+    seller([{ ...fxMain, extra: { ...fxMain.extra, fxContract: FX_TESTNET.fxContract } }]);
+    const { sign, signer } = wallet();
+    await expect(payFromWallet(URL, { signer, network: "stellar:pubnet", payWith: "XLM", maxPrice: "510 CLP", oracle })).rejects.toMatchObject({
+      code: "REFUSED_UNTRUSTED_FX_CONTRACT",
+    });
+    expect(sign).not.toHaveBeenCalled();
   });
 });

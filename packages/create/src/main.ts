@@ -3,16 +3,23 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { Keypair } from "@stellar/stellar-sdk";
 import { Local402Client } from "@local402/client";
 import {
   appFiles,
+  type AppAccounts,
   buyerLimit,
+  checkMainnet,
   explorer,
   friendbot,
+  horizonBalances,
+  type LoadBalances,
+  mainnetAccounts,
   newKeys,
   parseArgs,
   SELLER_PORT,
   step,
+  testnetAccounts,
   testnetLedger,
   type Ledger,
   trustUsdc,
@@ -33,6 +40,10 @@ export interface Deps {
   startApp?: (dir: string) => { output: () => string; stop: () => void };
   /** The buyer's client for each payment; Local402Client by default. */
   buyer?: (payWith: "USDC" | "XLM") => Pick<Local402Client, "quote" | "pay">;
+  /** Where `--mainnet` reads its accounts; process.env by default. */
+  env?: Record<string, string | undefined>;
+  /** Reads mainnet balances; Horizon by default. */
+  balances?: LoadBalances;
 }
 
 function npmInstall(dir: string): void {
@@ -70,19 +81,34 @@ export async function main(args: string[], deps: Deps = {}): Promise<void> {
   const dir = resolve(options.dir);
   if (existsSync(dir) && readdirSync(dir).length) throw new Error(`${dir} already exists and is not empty`);
 
-  console.log(`create-local402: GET /hello for ${options.price}, on Stellar testnet\n`);
-  const keys = newKeys();
-  await step("Friendbot created the seller, facilitator and buyer accounts", () =>
-    Promise.all([keys.seller, keys.facilitator, keys.buyer].map((key) => fund(key.publicKey()))),
-  );
-  const sellerTrust = await step("seller USDC trustline", () => trustUsdc(ledger, keys.seller));
-  console.log(`      ${explorer(sellerTrust)}`);
+  const network = options.mainnet ? "stellar:pubnet" : "stellar:testnet";
+  console.log(`create-local402: GET /hello for ${options.price}, on Stellar ${options.mainnet ? "MAINNET (real funds)" : "testnet"}\n`);
+  let accounts: AppAccounts;
+  let buyerUsdc: number | undefined;
+  if (options.mainnet) {
+    // Nothing is created or signed here: the accounts are the seller's own, checked before any file is written.
+    accounts = mainnetAccounts(deps.env ?? process.env);
+    const checked = await step("mainnet accounts: seller USDC trustline, facilitator XLM" + (accounts.buyerSecret ? ", buyer USDC" : ""), async () => {
+      const result = await checkMainnet(accounts, deps.balances ?? horizonBalances());
+      if (result.problems.length) throw new Error(`fix these first, nothing was written:\n  - ${result.problems.join("\n  - ")}`);
+      return result;
+    });
+    buyerUsdc = checked.buyerUsdc;
+  } else {
+    const keys = newKeys();
+    await step("Friendbot created the seller, facilitator and buyer accounts", () =>
+      Promise.all([keys.seller, keys.facilitator, keys.buyer].map((key) => fund(key.publicKey()))),
+    );
+    const sellerTrust = await step("seller USDC trustline", () => trustUsdc(ledger, keys.seller));
+    console.log(`      ${explorer(sellerTrust)}`);
+    accounts = testnetAccounts(keys);
+  }
 
   mkdirSync(dir, { recursive: true });
-  for (const [file, text] of Object.entries(appFiles(options.dir, options.price, keys))) {
+  for (const [file, text] of Object.entries(appFiles(options.dir, options.price, accounts, undefined, network))) {
     writeFileSync(join(dir, file), text, file === ".env" ? { mode: 0o600 } : undefined);
   }
-  console.log(`ok    wrote ${dir} (testnet secrets in .env, gitignored)`);
+  console.log(`ok    wrote ${dir} (${options.mainnet ? "mainnet" : "testnet"} secrets in .env, gitignored)`);
 
   if (!options.install) {
     console.log(`\nNext: cd ${options.dir} && npm install && npm start`);
@@ -98,22 +124,38 @@ export async function main(args: string[], deps: Deps = {}): Promise<void> {
       throw new Error(`${error.message}\n--- app output ---\n${app.output()}`);
     });
 
+    if (!accounts.buyerSecret) {
+      console.log(`\nDone. ${options.dir} sells GET /hello for ${options.price} on mainnet. No BUYER_SECRET, so nothing was paid.`);
+      console.log(`Run it again: cd ${options.dir} && npm start`);
+      return;
+    }
+    const buyerSecret = accounts.buyerSecret;
     const pay =
-      deps.buyer ?? ((payWith: "USDC" | "XLM") => new Local402Client({ secret: keys.buyer.secret(), payWith, maxPrice: buyerLimit(options.price) }));
+      deps.buyer ??
+      ((payWith: "USDC" | "XLM") => new Local402Client({ secret: buyerSecret, network, payWith, maxPrice: buyerLimit(options.price) }));
     const quote = await step(`quote: ${options.price} in USDC`, async () => {
       const price = await pay("USDC").quote(url);
       if (!price) throw new Error(`${url} did not ask for a payment`);
       return price;
     });
     console.log(`      ${Number(quote.amount) / 1e7} USDC`);
-    const bought = usdcToBuy(quote.amount);
-    const buyerTrust = await step(`buyer USDC trustline and ${bought} USDC bought with XLM on the testnet DEX`, () =>
-      trustUsdc(ledger, keys.buyer, bought),
-    );
-    console.log(`      ${explorer(buyerTrust)}`);
+    if (options.mainnet) {
+      // Checked before signing, so a short buyer hears it from here and not from a failed settlement.
+      if ((buyerUsdc ?? 0) < Number(quote.amount) / 1e7) {
+        throw new Error(`the buyer holds ${buyerUsdc} USDC and the route costs ${Number(quote.amount) / 1e7} USDC: top it up and run npm start`);
+      }
+    } else {
+      const bought = usdcToBuy(quote.amount);
+      const buyerTrust = await step(`buyer USDC trustline and ${bought} USDC bought with XLM on the testnet DEX`, () =>
+        trustUsdc(ledger, Keypair.fromSecret(buyerSecret), bought),
+      );
+      console.log(`      ${explorer(buyerTrust)}`);
+    }
 
     const hashes: string[] = [];
-    for (const [payWith, scheme] of [["USDC", "exact"], ["XLM", "exact-fx"]] as const) {
+    // On mainnet it pays once, with USDC: the route works, and the seller pays no more than it has to to see it.
+    const payments = options.mainnet ? ([["USDC", "exact"]] as const) : ([["USDC", "exact"], ["XLM", "exact-fx"]] as const);
+    for (const [payWith, scheme] of payments) {
       const paid = await step(`paid ${options.price} with ${payWith} (${scheme})`, async () => {
         const result = await pay(payWith).pay(url);
         if ("free" in result) throw new Error(`${url} answered without asking for a payment`);
@@ -123,8 +165,8 @@ export async function main(args: string[], deps: Deps = {}): Promise<void> {
       console.log(`      ${paid.explorerUrl}`);
     }
 
-    console.log(`\nDone. ${options.dir} sells GET /hello for ${options.price}; the seller received USDC twice:`);
-    for (const hash of hashes) console.log(`  ${explorer(hash)}`);
+    console.log(`\nDone. ${options.dir} sells GET /hello for ${options.price}; the seller received USDC ${hashes.length === 1 ? "once" : "twice"}:`);
+    for (const hash of hashes) console.log(`  ${explorer(hash, network)}`);
     console.log(`\nRun it again: cd ${options.dir} && npm start`);
   } finally {
     app.stop();
