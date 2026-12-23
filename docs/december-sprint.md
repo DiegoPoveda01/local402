@@ -53,12 +53,18 @@ existed, the facilitator had XLM and the buyer had USDC, so the command wrote th
 | --- | --- |
 | 2026-12-19 14:49:01 | [8d39858f…0d37801c0](https://stellar.expert/explorer/public/tx/8d39858f71052986cc7af093850f10e2e9d4d6acbc5c6d6c06805d90d37801c0) |
 
-**Varial payments through `local402-paywall` on mainnet.** One each in USDC, XLM and EURC, on
-mainnet.local402.xyz. To be added.
+**Varial payments through `local402-paywall` on mainnet.** Signed in the browser on mainnet.local402.xyz, which
+serves the published `local402-paywall` 1.3.0. Each one is 50 CLP, and the seller received 0.0491818 USDC each time:
+
+| When (UTC) | Paid with | Amount | Scheme | Transaction |
+| --- | --- | --- | --- | --- |
+| 2026-12-23 05:00:00 | USDC | 0.0491818 | `exact` | [fc3d7942…0484ab12](https://stellar.expert/explorer/public/tx/fc3d79423aec9af4dc6fdd678bc838a3a5ea16071315510315bc2bac0484ab12) |
+| 2026-12-23 05:00:34 | XLM | 0.4354201 | `exact-fx` | [3e4b6853…839823d5](https://stellar.expert/explorer/public/tx/3e4b68534e3ec94cdec6844843ad991dd24aad9596269a72b683f074839823d5) |
+| 2026-12-23 05:01:00 | EURC | 0.0462053 | `exact-fx` | [fff79f83…e39629f0](https://stellar.expert/explorer/public/tx/fff79f8387827482385d84a673ec7127cfb385bf35e1546d472b3ae1e39629f0) |
 
 **The mainnet receipts CSV against the chain.**
 
 ```text
 $ npx tsx scripts/verify-receipts.ts https://mainnet.local402.xyz/receipts.csv
-7 rows, 7 transactions, 0 mismatches
+10 rows, 10 transactions, 0 mismatches
 ```
