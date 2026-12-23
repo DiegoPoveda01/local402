@@ -24,7 +24,7 @@ const DESCRIPTIONS: Record<string, string> = {
   server: "One-line local-currency x402 routes, paid MCP tools and seller receipts (CSV, JSON) on Stellar",
   paywall: "x402 paywall page for Stellar: shows the local price, lets the visitor pay with USDC, XLM or EURC from Varial, and refuses above a maximum before the wallet signs",
   facilitator: "Deployable x402 facilitator for Stellar: settles exact and exact-fx, with a seller allowlist, separate verify and settle limits, health and readiness",
-  create: "npm create local402: a paid x402 route priced in your currency on Stellar testnet, funded, installed and paid in one command",
+  create: "npm create local402: a paid x402 route priced in your currency on Stellar, installed and paid in one command, on testnet or with --mainnet",
   mcp: "MCP server that lets an AI agent discover, quote and pay x402 APIs priced in local currency on Stellar",
 };
 

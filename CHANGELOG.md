@@ -4,6 +4,18 @@ The four packages (`local402-pricing`, `local402-fx`, `local402-client` and `loc
 version from 1.0 on. `local402-facilitator`, the facilitator kit new in 1.0, is released with them under
 the same version.
 
+## create-local402 1.1.0
+
+### Added
+
+- **`--mainnet` in `create-local402`.** Spelled exactly, it is the only way off testnet. It uses no Friendbot and
+  creates no accounts: it reads `PAY_TO`, `FACILITATOR_PRIVATE_KEYS` and the optional `BUYER_SECRET` from the
+  environment, and checks on the ledger the seller's USDC trustline, at least 3 XLM on the facilitator and the
+  buyer's USDC. Whatever is missing is listed at once and nothing is written. With a buyer, it checks the balance
+  against the quote and pays the route once with USDC.
+- Only this package moves. `local402-mcp` 1.0.0, `local402-paywall` 1.3.0 and `local402-server` 1.4.0 already ran on
+  mainnet; their mainnet paths now have tests.
+
 ## local402-server and local402-facilitator 1.4.0
 
 ### Added

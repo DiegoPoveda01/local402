@@ -18,7 +18,9 @@ allowlist of ours. One 50 CLP payment went through OpenZeppelin's facilitator to
 ### D2: the November tools on mainnet
 
 Testnet stays the default everywhere. Mainnet is chosen only by its exact name (`--mainnet`,
-`NETWORK=stellar:pubnet`), and the limits stay low. The new guards and their tests:
+`NETWORK=stellar:pubnet`), and the limits stay low. `create-local402 --mainnet` is
+new, in 1.1.0. The other three already had their mainnet guards in the published versions, and this sprint adds the
+tests that hold them:
 
 - `create-local402 --mainnet` uses no Friendbot. It reads the seller, facilitator and optional buyer from the
   environment, and checks them on the ledger before it writes anything: the seller's USDC trustline (Circle's
