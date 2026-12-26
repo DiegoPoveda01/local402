@@ -20,3 +20,7 @@ images/
 
 # Personal tax form (never commit)
 W8BEN*.pdf
+
+# fuzzing leftovers
+contracts/fuzz/corpus/
+contracts/fuzz/artifacts/

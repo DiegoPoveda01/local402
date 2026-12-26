@@ -1,0 +1,29 @@
+# Fuzzes FxPay natively. Its library is the contract's own source, built as an rlib so the target can link it.
+# Outside the contracts workspace, so nothing here can change the contract's build.
+[package]
+name = "fx-pay-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[lib]
+name = "fx_pay"
+path = "../fx-pay/src/lib.rs"
+test = false
+doctest = false
+
+[dependencies]
+libfuzzer-sys = "0.4"
+soroban-sdk = { version = "27.0.6", features = ["testutils"] }
+
+[[bin]]
+name = "pay"
+path = "fuzz_targets/pay.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

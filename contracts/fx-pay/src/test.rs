@@ -1,5 +1,8 @@
 extern crate std;
 
+mod invariants;
+mod props;
+
 use super::*;
 use soroban_sdk::{
     testutils::{Address as _, Events as _, MockAuth, MockAuthInvoke},
@@ -11,7 +14,7 @@ use soroban_sdk::{
 /// direct pool (0 means there is no direct pool, a negative one answers with no amounts at all) and
 /// `hub_price` through a hub hop. It acts as its own pair and holds the output liquidity.
 /// `set_mode` makes it misbehave on the swap: `GREEDY` pulls everything FxPay holds instead of the
-/// quoted input, and `SHORT` delivers one unit less than asked.
+/// quoted input, `SHORT` delivers one unit less than asked, and `GIFT` delivers without pulling any input.
 #[contract]
 struct MockRouter;
 
@@ -61,7 +64,9 @@ impl MockRouter {
         let mode: u32 = env.storage().instance().get(&symbol_short!("MODE")).unwrap_or(0);
         let input = TokenClient::new(&env, &path.get(0).unwrap());
         let amount_in = if mode == GREEDY { input.balance(&to) } else { amounts.get(0).unwrap() };
-        input.transfer(&to, &pair, &amount_in);
+        if mode != GIFT {
+            input.transfer(&to, &pair, &amount_in);
+        }
         let delivered = if mode == SHORT { amount_out - 1 } else { amount_out };
         TokenClient::new(&env, &path.last().unwrap()).transfer(&pair, &to, &delivered);
         amounts
@@ -70,6 +75,7 @@ impl MockRouter {
 
 const GREEDY: u32 = 1;
 const SHORT: u32 = 2;
+const GIFT: u32 = 3;
 
 struct Setup {
     env: Env,
@@ -395,4 +401,20 @@ fn rejects_amounts_that_are_not_positive() {
     assert_eq!(s.fx.try_pay(&s.payer, &s.xlm.address, &55, &s.usdc.address, &0, &s.seller, &100), invalid);
     assert_eq!(s.fx.try_pay(&s.payer, &s.xlm.address, &55, &s.usdc.address, &-5, &s.seller, &100), invalid);
     assert_eq!(s.xlm.balance(&s.payer), 1_000);
+}
+
+/// A known limit, not a wanted behavior: FxPay refunds `max_send` minus the quoted input, so a router
+/// that delivered without pulling its input would leave that input in FxPay. The payer still spends
+/// what was quoted. The router is pinned, and Soroswap's always pulls. See docs/audit-package.md.
+#[test]
+fn input_a_router_does_not_pull_stays_in_fxpay() {
+    let s = setup();
+    MockRouterClient::new(&s.env, &s.router).set_mode(&GIFT);
+    authorize_payer(&s, 55, 5);
+
+    assert_eq!(s.fx.pay(&s.payer, &s.xlm.address, &55, &s.usdc.address, &5, &s.seller, &100), 50);
+
+    assert_eq!(s.usdc.balance(&s.seller), 5);
+    assert_eq!(s.xlm.balance(&s.payer), 950);
+    assert_eq!(s.xlm.balance(&s.fx.address), 50);
 }

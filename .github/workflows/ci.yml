@@ -43,3 +43,35 @@ jobs:
         with:
           workspaces: contracts
       - run: cargo test
+
+  # Two minutes of random payments against FxPay's four invariants, honest and dishonest routers included.
+  fuzz:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts/fuzz
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: contracts/fuzz
+      - run: command -v cargo-fuzz || cargo install cargo-fuzz --locked
+      - run: cargo +nightly fuzz run pay -- -max_total_time=120 -print_final_stats=1
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-crash
+          path: contracts/fuzz/artifacts
+
+  # CoinFabrik's Scout over FxPay, in its own image pinned by digest (0.3.19).
+  scout:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: >
+          docker run --rm -e SCOUT_OFFLINE=1 -e INPUT_TARGET=/scoutme
+          -e INPUT_SCOUT_ARGS="--output-format json,md" -v "$PWD/contracts:/scoutme"
+          coinfabrik/scout@sha256:cd0cf6ae9687a340b8a511449c6594a7618475a94addacfb42ed233dd566647a
+      - run: git status --short; find contracts -newer .github/workflows/ci.yml -name "report*" -not -path "*/target/*" -exec sh -c 'echo "== $1"; head -c 20000 "$1"' _ {} \;
+        if: always()
