@@ -64,17 +64,16 @@ jobs:
           name: fuzz-crash
           path: contracts/fuzz/artifacts
 
-  # CoinFabrik's Scout over FxPay, in its own image pinned by digest (0.3.19).
+  # CoinFabrik's Scout over FxPay, in its own image pinned by digest (0.3.19). The image compiles a helper on
+  # its own nightly at start-up, so cargo is told to pick dependencies that nightly can build.
   scout:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - run: >
-          docker run --rm -e SCOUT_OFFLINE=1 -e INPUT_TARGET=/scoutme
-          -e INPUT_SCOUT_ARGS="--output-format json,md" -v "$PWD/contracts:/scoutme"
+          docker run --rm -e SCOUT_OFFLINE=1 -e CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback
+          -e INPUT_TARGET=/scoutme -e INPUT_SCOUT_ARGS="--verbose --output-format json,md"
+          -v "$PWD/contracts:/scoutme"
           coinfabrik/scout@sha256:cd0cf6ae9687a340b8a511449c6594a7618475a94addacfb42ed233dd566647a
-      - if: failure()
-        run: >
-          docker run --rm -w /scout-audit/apps/cargo-scout-audit/crates/scout-driver --entrypoint rustup
-          coinfabrik/scout@sha256:cd0cf6ae9687a340b8a511449c6594a7618475a94addacfb42ed233dd566647a
-          run nightly-2025-09-18 cargo build --release 2>&1 | tail -60
+      - if: always()
+        run: git status --short -uall; git ls-files -o --exclude-standard contracts | xargs -r tail -n +1
