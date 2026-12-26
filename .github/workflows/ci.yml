@@ -78,12 +78,5 @@ jobs:
             coinfabrik/scout@sha256:cd0cf6ae9687a340b8a511449c6594a7618475a94addacfb42ed233dd566647a -c '
               sed -i "s/\.arg(\"dylint-link\")/.args([\"--locked\", \"dylint-link@6.7.0\"])/" \
                 /scout-audit/apps/cargo-scout-audit/crates/cargo-scout-audit/build.rs
-              entrypoint.sh && exit
-              T=nightly-2025-09-18; rustup component list --toolchain $T --installed; cargo +$T new /tmp/drv; cd /tmp/drv
-              printf "[toolchain]\nchannel = \"$T\"\ncomponents = [\"llvm-tools-preview\", \"rustc-dev\"]\n" > rust-toolchain
-              cat /scout-audit/apps/cargo-scout-audit/Cargo.toml | grep dylint
-              printf "dylint_driver = \"=6.3.0\"\n" >> Cargo.toml
-              printf "#![feature(rustc_private)]\nfn main() {}\n" > src/main.rs
-              cargo build 2>&1 | tail -60; exit 1'
-      - if: always()
-        run: git status --short -uall; git ls-files -o --exclude-standard contracts | xargs -r tail -n +1
+              entrypoint.sh'
+          cat contracts/report.md >> "$GITHUB_STEP_SUMMARY"

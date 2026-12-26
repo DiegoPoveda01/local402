@@ -153,7 +153,8 @@ SOURCE=<a funded stellar CLI identity> scripts/extend-ttl.sh   # testnet: FxPay,
 ```
 
 The script extends by 2,000,000 ledgers, about 115 days. Put it in the calendar well before then. Local402
-extends its own testnet deployment; an instance pointing at its own FxPay owns that chore.
+extends its own testnet deployment; an instance pointing at its own FxPay owns that chore. The mainnet
+contract's date and commands are in the [readiness plan](mainnet-readiness.md#1-contract-status).
 
 ## Rotation
 

@@ -70,3 +70,57 @@ serves the published `local402-paywall` 1.3.0. Each one is 50 CLP, and the selle
 $ npx tsx scripts/verify-receipts.ts https://mainnet.local402.xyz/receipts.csv
 10 rows, 10 transactions, 0 mismatches
 ```
+
+### D3: monitoring, alerts and an incident runbook
+
+- **Status page**: [mainnet.local402.xyz/status](https://mainnet.local402.xyz/status), and the same
+  [as JSON](https://mainnet.local402.xyz/facilitator/status). It shows the oracle's age, the last settlement, the fee
+  balance, the error rate, the quotas, and how many payments went to payees that are not ours.
+- **Seven alerts**, each with an entry in the [runbook](facilitator-runbook.md#alerts), which also covers rotating the
+  keys. A [workflow](../.github/workflows/monitor.yml) reads the status page on a 15-minute schedule and fails when an
+  alert is on, and GitHub emails the builder.
+- **`exact-fx` pauses itself** when Reflector's fiat rate is older than 900 s, the age at which quotes are already
+  refused, or when its two feeds disagree on the euro by more than 200 bps, the client's overcharge bound. It resumes
+  when they recover, and `exact` never stops.
+- Tests: `packages/facilitator/test/status.test.ts`.
+
+| Logged run | What it shows |
+| --- | --- |
+| [Alert drill](https://github.com/DiegoPoveda01/local402/actions/runs/51902434300) | Every alert fired on purpose, 7 of 7. `exact-fx` was refused while paused, then resumed and paid on testnet |
+| [Monitor, healthy](https://github.com/DiegoPoveda01/local402/actions/runs/51902437658) | The mainnet service, with no alerts |
+| [Monitor, on a wrong address](https://github.com/DiegoPoveda01/local402/actions/runs/51902440632) | Failed on purpose: `service_down` |
+
+### D4: FxPay hardening, a security scan and the Mainnet Readiness Plan
+
+- **Property tests and fuzzing** of the four invariants, in CI on every push:
+  [`props.rs`](../contracts/fx-pay/src/test/props.rs) and [`fuzz/`](../contracts/fuzz).
+- **Scout**, CoinFabrik's static analyzer for Soroban, in CI on every push. Its findings and the answer to each are in the
+  [audit package](audit-package.md#scout).
+- **[STRIDE threat model](threat-model.md#stride)** of FxPay and the facilitator.
+- **[Audit package](audit-package.md)**, tied to the wasm that runs on mainnet:
+  `69a12d89059be04ac195f5acf40982d7e9ee93fd08f4df33626789d00ffccbd2`.
+- **[Mainnet Readiness Plan](mainnet-readiness.md)**, with its go/no-go list filled in with measured values.
+
+| Logged run | What it shows |
+| --- | --- |
+| [CI, 2026-12-26](https://github.com/DiegoPoveda01/local402/actions/runs/51904801754) | Property tests, fuzzing and Scout, all green. Scout's 6 findings are in its log |
+
+## Close-out report
+
+For the Stellar Chile Chapter Lead. 2026-12-26.
+
+**What shipped.** A seller can go live on mainnet without asking us, with the price in local currency (D1). The November
+tools work on mainnet, with real payments (D2). The service is monitored, and it pauses `exact-fx` by itself (D3). FxPay
+has property tests, fuzzing, a scan, a threat model and an audit package (D4). The evidence is above.
+
+**What is still limited, and why.**
+
+- `exact-fx` settles only for the demo seller. FxPay has no external audit, and there is no funding for one yet.
+- FxPay's entries on mainnet expire around 2027-01-18 unless someone pays to extend them. The cost and the commands are in
+  the [readiness plan](mainnet-readiness.md#1-contract-status).
+- Support is one person, best effort.
+- `local402-facilitator` 1.5.0, with the status page and the pause, runs on mainnet from this repository. It is not on
+  npm yet.
+
+**Mainnet payments to payees that are not ours, on our facilitator: 0.** The payment that went through OpenZeppelin's facilitator
+went to an account of the builder's. Every mainnet payment so far was paid by the builder.

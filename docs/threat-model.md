@@ -28,7 +28,9 @@ balance to drain and no key that could redirect it.
 | Change the price between the 402 and the paid retry | The quote is signed with `LOCAL402_QUOTE_SECRET`, and the facilitator checks amount, asset and recipient against the requirement | `packages/server`, `packages/fx` |
 
 **Residual risk.** By default the seller and the payer read the same Reflector feed. That catches a seller
-who misquotes, not a feed that is wrong. A payer that cares passes its own `oracle`.
+who misquotes, not a feed that is wrong. A payer that cares passes its own `oracle`. On mainnet the facilitator
+also pauses `exact-fx` when Reflector's fiat rate is stale, or when its two feeds disagree on the euro by more
+than 200 bps. That catches one feed drifting from the other, not both being wrong together.
 
 ### A malicious payer or agent
 
@@ -104,10 +106,42 @@ and no further. It is a bounded loss the payer chose when signing, not an open o
 
 | Dependency | Trust placed in it | If it misbehaves |
 | --- | --- | --- |
-| Reflector oracle | Prices the local currency | A wrong feed gives a wrong price. Age and zero checks catch a dead feed, not a wrong one; an independent payer oracle catches a disagreeing one |
-| Soroswap router (pinned in FxPay's constructor) | Quotes and executes the swap | It cannot short the seller (the final transfer reverts). It could push the payer's input up to `max_send` |
+| Reflector oracle | Prices the local currency | A wrong feed gives a wrong price. Age and zero checks catch a dead feed, not a wrong one; an independent payer oracle catches a disagreeing one, and the facilitator pauses `exact-fx` when the fiat and exchange feeds disagree on the euro |
+| Soroswap router (pinned in FxPay's constructor) | Quotes and executes the swap | It cannot short the seller (the final transfer reverts). It could push the payer's input up to `max_send`, or leave part of it in FxPay (see [the audit package](audit-package.md#known-limits)) |
 | SEP-41 token contracts | Standard transfers | FxPay mutates no storage during `pay`, so re-entry has no state to corrupt |
 | x402 SDK | Builds and settles `exact` | Pinned to an exact version (2.25.0); the one upstream bug we hit was fixed in [x402#3503](https://github.com/x402-foundation/x402/pull/3503) |
+
+## STRIDE
+
+The same system, read by the six STRIDE categories, so that a gap in the attacker list above has a second chance to
+show. "Test" is where the answer is checked. Residual risks are the ones we accept, and why.
+
+### FxPay
+
+| | Threat | Answer | Test | Residual |
+| --- | --- | --- | --- | --- |
+| **S**poofing | Someone pays from an account that is not theirs | `from.require_auth()` binds every argument of `pay` | `requires_payer_authorization` | None in the contract. The payer's key is the payer's |
+| **S**poofing | A fake FxPay asks for the signature | The payer's client pins the FxPay address and refuses another (`fxContract`) | `packages/fx`, `packages/paywall/test/paywall.test.ts` | A payer that pins a wrong address |
+| **T**ampering | The router delivers less, or takes more than it quoted | The delivery is an unconditional transfer, and the nested authorization is for exactly the quoted input | `a_router_that_delivers_short_reverts_the_payment`, `a_router_cannot_take_more_than_the_quoted_input`, the four properties, fuzzing | A router that quotes high can spend up to `max_send` |
+| **T**ampering | The code or the pinned router is replaced | No upgrade function, no setter and no admin. `ROUTER` and `HUB` are written once, by the constructor | `storage_does_not_change_during_pay` | None |
+| **R**epudiation | A payer or a seller denies a payment | The transaction carries the payer's signature, and FxPay emits `FxPaid` with both parties and both amounts | `emits_the_delivery_and_the_refund_the_facilitator_checks` | None |
+| **I**nformation disclosure | Payments are public | They are, by design: it is a public ledger, and FxPay stores no personal data | n/a | Amounts and accounts can be linked by anyone |
+| **D**enial of service | The contract's entries expire | Anyone can pay to extend them, and an archived contract can be restored. It holds no balance to lose | `/ready` reports a missing contract | A payment fails until someone restores it. The date is in the [readiness plan](mainnet-readiness.md) |
+| **D**enial of service | A pool is empty, missing or moved | `NoRoute` or `ExcessiveInput`, and nothing moves | `rejects_when_no_route_exists`, `rejects_when_swap_needs_more_than_max_send` | No other venue is tried |
+| **E**levation of privilege | Someone uses FxPay's own authority to move tokens | It authorizes one transfer, for one amount, to one pool, inside the payer's own call | `a_router_cannot_take_more_than_the_quoted_input` | Tokens sent to FxPay outside a payment stay there |
+
+### Facilitator
+
+| | Threat | Answer | Test | Residual |
+| --- | --- | --- | --- | --- |
+| **S**poofing | A client hides its IP to pass the rate limit | `trust proxy` is one hop | `packages/facilitator/test` | Many real IPs. The quotas and the fee budget still hold |
+| **S**poofing | A payment pretends to come from the facilitator | `facilitator_is_payer`, `unsafe_tx_or_op_source`, `moves_facilitator_funds` | `packages/fx/test` | None known |
+| **T**ampering | The payload differs from the 402 | Amount, asset, recipient and deadline are checked before simulation, and the events after it | `packages/fx/test` | None known |
+| **R**epudiation | A seller says a payment never settled, or the reverse | Every settlement answers with its transaction hash, and receipts are checked against the ledger | `scripts/verify-receipts.ts` | None |
+| **I**nformation disclosure | A key or an API key leaks through an error, a log or `/status` | `/status` shows public keys, balances and counts. Errors never repeat a key or a facilitator URL | `packages/facilitator/test`, `packages/server/test` | The host's own secret store |
+| **D**enial of service | The fee balance is drained, or requests flood it | Rate limits, seller quotas, a daily fee budget, `MIN_AMOUNT`, a kill switch and alerts | `packages/facilitator/test`, the [alert drill](../.github/workflows/alert-drill.yml) | Limits count per instance, so the balance is the hard ceiling |
+| **D**enial of service | The oracle is stale or wrong | `exact-fx` pauses and `/status` says so. `exact` keeps settling | the alert drill | Sellers cannot quote while the feed is down |
+| **E**levation of privilege | A seller off the list gets `exact-fx` settled on mainnet | `PAY_TO_ALLOWLIST` is required there, and `/verify` and `/settle` both check it | `packages/facilitator/test` | Whoever controls the host's variables controls the list |
 
 ## Out of scope
 
@@ -117,9 +151,9 @@ and no further. It is a bounded loss the payer chose when signing, not an open o
 
 ## What would change this model
 
-- **An external audit of FxPay.** It is not in the October 2026 sprint (see [sprint-plan.md](sprint-plan.md)).
-  It is the next step of the README's roadmap. Until it happens, the mainnet facilitator keeps its allowlist and
-  its minimum amount.
+- **An external audit of FxPay.** It has not happened and it is not funded. What an auditor starts from is in the
+  [audit package](audit-package.md). Until there is a report, the mainnet facilitator keeps its allowlist and its
+  minimum amount.
 - **A seller other than the demo on mainnet.** It needs no change here: in exact-only mode it settles through
   another facilitator and never touches Local402's fees. Settling `exact-fx` through Local402's facilitator is
   an allowlist entry, such as kuyfi ([kuyfi#2](https://github.com/alex0tico/kuyfi/issues/2)), not a code
