@@ -21,6 +21,9 @@ export interface Readiness {
   fxContract: Check & { address: string };
 }
 
+// The SDK rejects some reads with a plain `{ code, message }`, which String() turns into "[object Object]".
+const message = (error: unknown) => String((error as { message?: unknown } | undefined)?.message ?? error);
+
 export function rpcProbe(server: rpc.Server): ReadinessProbe {
   return {
     rpcHealthy: async () => (await server.getHealth()).status === "healthy",
@@ -28,7 +31,7 @@ export function rpcProbe(server: rpc.Server): ReadinessProbe {
       try {
         return BigInt((await server.getAccountEntry(address)).balance().toString());
       } catch (error) {
-        if (/not found/i.test(String(error))) return undefined;
+        if (/not found/i.test(message(error))) return undefined;
         throw error;
       }
     },
@@ -37,7 +40,7 @@ export function rpcProbe(server: rpc.Server): ReadinessProbe {
         await server.getContractData(contract, xdr.ScVal.scvLedgerKeyContractInstance(), rpc.Durability.Persistent);
         return true;
       } catch (error) {
-        if (/not found/i.test(String(error))) return false;
+        if (/not found/i.test(message(error))) return false;
         throw error;
       }
     },
@@ -46,7 +49,7 @@ export function rpcProbe(server: rpc.Server): ReadinessProbe {
 
 const STROOPS_PER_XLM = 10_000_000n;
 const xlm = (stroops: bigint) => `${stroops / STROOPS_PER_XLM}.${String(stroops % STROOPS_PER_XLM).padStart(7, "0")}`.replace(/\.?0+$/, "");
-const reason = (error: unknown) => (error instanceof Error ? error.message : String(error)).split("\n")[0].slice(0, 200);
+const reason = (error: unknown) => message(error).split("\n")[0].slice(0, 200);
 
 /**
  * Whether this instance can settle right now: the RPC answers, every fee payer exists and holds at least

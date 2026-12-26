@@ -28,6 +28,12 @@ export interface FacilitatorConfig {
   catalogRedis?: { url: string; token: string };
   /** Kill switch, per-seller daily quotas and the global daily fee budget, checked before any fee is spent. */
   spend: SpendLimits;
+  /** Pause `exact-fx` while Reflector is stale, unreadable or its two feeds disagree. On by default on mainnet. */
+  fxOracleGuard: boolean;
+  /** A fee payer under this many XLM raises an alert on `/status`, before `/ready` fails at `minFeeBalanceXlm`. */
+  feeAlertXlm: number;
+  /** The operator's own seller addresses, so `/status` can count payments to anyone else. */
+  ownPayees: string[];
 }
 
 type Env = Record<string, string | undefined>;
@@ -54,6 +60,12 @@ function whole(env: Env, name: string, fallback: number, min: number, max = Numb
     invalid(`${name} must be a whole number ${range}, got ${shown(raw)}.`);
   }
   return value;
+}
+
+function flag(env: Env, name: string, fallback: boolean): boolean {
+  const value = env[name]?.trim().toLowerCase() || String(fallback);
+  if (!["true", "false", "1", "0"].includes(value)) invalid(`${name} must be true or false, got ${shown(value)}.`);
+  return value === "true" || value === "1";
 }
 
 /** An amount of XLM (up to 7 decimals) in stroops, or `fallback` when unset. */
@@ -130,16 +142,17 @@ export function facilitatorConfig(env: Env = process.env): FacilitatorConfig {
 
   const minFeeBalanceXlm = Number(env.MIN_FEE_BALANCE_XLM?.trim() || "2");
   if (!Number.isFinite(minFeeBalanceXlm) || minFeeBalanceXlm < 0) invalid(`MIN_FEE_BALANCE_XLM must be a number of XLM, got ${shown(env.MIN_FEE_BALANCE_XLM ?? "")}.`);
+  const feeAlertXlm = Number(env.FEE_ALERT_XLM?.trim() || String(minFeeBalanceXlm * 2));
+  if (!Number.isFinite(feeAlertXlm) || feeAlertXlm < 0) invalid(`FEE_ALERT_XLM must be a number of XLM, got ${shown(env.FEE_ALERT_XLM ?? "")}.`);
   // Vercel's Upstash integration names them KV_REST_API_*; Upstash itself, UPSTASH_REDIS_REST_*.
   const redisUrl = env.KV_REST_API_URL?.trim() || env.UPSTASH_REDIS_REST_URL?.trim();
   const redisToken = env.KV_REST_API_TOKEN?.trim() || env.UPSTASH_REDIS_REST_TOKEN?.trim();
 
-  const paused = env.SETTLEMENT_PAUSED?.trim().toLowerCase() || "false";
-  if (!["true", "false", "1", "0"].includes(paused)) invalid(`SETTLEMENT_PAUSED must be true or false, got ${shown(paused)}.`);
+  const paused = flag(env, "SETTLEMENT_PAUSED", false);
   // On mainnet a seller on the allowlist still spends this instance's XLM, so its day is bounded by default.
   // Every settlement counts as FEE_PER_SETTLEMENT_XLM, the most an exact-fx settlement may cost (0.1 XLM).
   const spend: SpendLimits = {
-    paused: paused === "true" || paused === "1",
+    paused,
     sellerPayments: whole(env, "SELLER_DAILY_PAYMENTS", mainnet ? 100 : 0, 0),
     sellerFeeStroops: xlm(env, "SELLER_DAILY_FEE_XLM", mainnet ? "10" : "0"),
     dailyFeeStroops: xlm(env, "DAILY_FEE_BUDGET_XLM", mainnet ? "50" : "0"),
@@ -161,5 +174,8 @@ export function facilitatorConfig(env: Env = process.env): FacilitatorConfig {
     trustProxy: whole(env, "TRUST_PROXY", 0, 0, 10),
     catalogRedis: redisUrl && redisToken ? { url: redisUrl, token: redisToken } : undefined,
     spend,
+    fxOracleGuard: flag(env, "FX_ORACLE_GUARD", mainnet),
+    feeAlertXlm,
+    ownPayees: list(env.OWN_PAYEES?.trim() || env.PAY_TO),
   };
 }

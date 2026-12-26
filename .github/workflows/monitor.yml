@@ -1,0 +1,29 @@
+name: Mainnet monitor
+
+# Asks the mainnet facilitator for its alerts. A run fails if there is any, or if the service does not answer, and
+# GitHub emails the maintainer about a failed scheduled run. What to do: docs/facilitator-runbook.md#alerts
+# It reads one public endpoint and needs no secrets or install.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Facilitator to check
+        default: https://mainnet.local402.xyz/facilitator
+
+permissions:
+  contents: read
+
+jobs:
+  alerts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: node scripts/alerts/check.ts "$FACILITATOR"
+        env:
+          FACILITATOR: ${{ inputs.url || 'https://mainnet.local402.xyz/facilitator' }}

@@ -4,13 +4,18 @@ import type { SettleResponse, VerifyResponse } from "@x402/core/types";
 import { BAZAAR, extractDiscoveryInfo, type DiscoveryResource } from "@x402/extensions/bazaar";
 import { createEd25519Signer, getRpcClient } from "@x402/stellar";
 import { ExactStellarScheme } from "@x402/stellar/exact/facilitator";
-import { ChannelPool, ExactFxFacilitatorScheme, feeBumpSigner } from "@local402/fx";
+import { ChannelPool, ExactFxFacilitatorScheme, feeBumpSigner, FX_SCHEME } from "@local402/fx";
 import type { FacilitatorConfig } from "./config.js";
 import { SpendGuard } from "./limits.js";
+import { OracleGuard } from "./oracle-guard.js";
 import { readiness, rpcProbe, type Readiness, type ReadinessProbe } from "./ready.js";
+import { buildStatus, ledgerActivity, OutcomeLog, outcomeOf, type LedgerActivity, type Status } from "./status.js";
 
 /** How long `/ready` reuses its last answer, so a host polling it every few seconds does not hammer the RPC. */
 const READY_CACHE_MS = 15_000;
+/** The same for `/status`, which also reads the fee payers' history from Horizon. */
+const STATUS_CACHE_MS = 30_000;
+const HORIZON_URLS: Record<string, string> = { "stellar:pubnet": "https://horizon.stellar.org", "stellar:testnet": "https://horizon-testnet.stellar.org" };
 
 /** Per-client request caps per minute, counted separately for each route. */
 export class RateLimiter<Route extends string> {
@@ -65,13 +70,25 @@ export interface Facilitator {
   feePayers: string[];
   /** Runs the `/ready` checks now, without the cache. */
   ready(): Promise<Readiness>;
+  /** What `/status` answers, read now, without the cache. */
+  status(): Promise<Status>;
+}
+
+export interface FacilitatorOptions {
+  /** Replaces the RPC checks of `/ready` in tests. */
+  probe?: ReadinessProbe;
+  now?: () => number;
+  /** Replaces the oracle guard, e.g. with other feeds. By default `config.fxOracleGuard` decides. */
+  oracleGuard?: OracleGuard;
+  /** Replaces the Horizon read of `/status`. */
+  ledger?: () => Promise<LedgerActivity>;
 }
 
 /**
  * The Local402 facilitator as an Express app: `exact` and `exact-fx` on one Stellar network, the x402 Bazaar
- * catalog, `/health` and `/ready`. Build the config with `facilitatorConfig`; `probe` replaces the RPC in tests.
+ * catalog, `/health`, `/ready` and `/status`. Build the config with `facilitatorConfig`.
  */
-export function createFacilitator(config: FacilitatorConfig, options: { probe?: ReadinessProbe; now?: () => number } = {}): Facilitator {
+export function createFacilitator(config: FacilitatorConfig, options: FacilitatorOptions = {}): Facilitator {
   const { network } = config;
   const rpcConfig = config.rpcUrl ? { url: config.rpcUrl } : undefined;
 
@@ -86,6 +103,7 @@ export function createFacilitator(config: FacilitatorConfig, options: { probe?: 
       method: "POST",
       headers: { Authorization: `Bearer ${redisConfig!.token}` },
       body: JSON.stringify(command),
+      signal: AbortSignal.timeout(3_000),
     });
     if (!response.ok) throw new Error(`Redis ${response.status}`);
     return ((await response.json()) as { result: unknown }).result;
@@ -139,9 +157,36 @@ export function createFacilitator(config: FacilitatorConfig, options: { probe?: 
   // Verification simulates on RPC and settlement spends fees, so both are bounded, each with its own cap.
   const limiter = new RateLimiter(config.limits);
   const spending = new SpendGuard(config.spend, options.now);
+  const outcomes = new OutcomeLog(network, redisConfig && redis, options.now);
+  const oracleGuard = options.oracleGuard ?? new OracleGuard({ now: options.now });
+  const guarded = config.fxOracleGuard || options.oracleGuard !== undefined;
+  /** Why `exact-fx` is paused right now, for a payment that would use it. */
+  const fxPaused = async (scheme: unknown) => (guarded && scheme === FX_SCHEME ? (await oracleGuard.state()).paused : undefined);
   const probe = options.probe ?? rpcProbe(getRpcClient(network, rpcConfig));
   const ready = () =>
     readiness(probe, { network, feePayers, fxContract: config.fxContract, minFeeBalanceXlm: config.minFeeBalanceXlm });
+  const now = options.now ?? Date.now;
+  const ledger = options.ledger ?? (() => ledgerActivity(HORIZON_URLS[network], feePayers, config.ownPayees, now()));
+  const status = async () => {
+    const [oracle, readyNow, counted, activity] = await Promise.all([
+      guarded ? oracleGuard.state() : {},
+      ready(),
+      outcomes.read(),
+      ledger().catch((error) => void console.warn("status: could not read the ledger:", error instanceof Error ? error.message : error)),
+    ]);
+    return buildStatus({
+      network,
+      now: now(),
+      oracle,
+      settlementPaused: config.spend.paused,
+      ready: readyNow,
+      feeAlertXlm: config.feeAlertXlm,
+      outcomes: counted,
+      spend: config.spend,
+      ledger: activity ?? undefined,
+    });
+  };
+  let lastStatus: { at: number; result: Promise<Status> } | undefined;
   let lastReady: { at: number; result: Promise<Readiness> } | undefined;
 
   const app = express();
@@ -161,6 +206,12 @@ export function createFacilitator(config: FacilitatorConfig, options: { probe?: 
     if (!lastReady || Date.now() - lastReady.at > READY_CACHE_MS) lastReady = { at: Date.now(), result: ready() };
     const result = await lastReady.result;
     res.status(result.ready ? 200 : 503).json(result);
+  });
+
+  // For the status page and the alert check, from any origin. Always 200: an alert is an answer, not a failed request.
+  app.get("/status", async (_req, res) => {
+    if (!lastStatus || Date.now() - lastStatus.at > STATUS_CACHE_MS) lastStatus = { at: Date.now(), result: status() };
+    res.set({ "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" }).json(await lastStatus.result);
   });
 
   app.get("/supported", (_req, res) => {
@@ -189,7 +240,7 @@ export function createFacilitator(config: FacilitatorConfig, options: { probe?: 
     }
     const { paymentPayload, paymentRequirements } = req.body ?? {};
     // While paused nothing settles, so a seller is not told a payment is valid and then left unpaid.
-    const refused = config.spend.paused ? "settlement_paused" : refusal(req.body, config);
+    const refused = config.spend.paused ? "settlement_paused" : (refusal(req.body, config) ?? (await fxPaused(paymentRequirements?.scheme)));
     if (refused) {
       res.json({ isValid: false, invalidReason: refused });
       return;
@@ -213,8 +264,11 @@ export function createFacilitator(config: FacilitatorConfig, options: { probe?: 
       return;
     }
     // The quotas and the budget are checked last, so a request refused for any other reason uses none of them.
-    const refused = refusal(req.body, config) ?? spending.reserve(paymentRequirements.payTo);
+    const declined = refusal(req.body, config) ?? (await fxPaused(paymentRequirements.scheme));
+    const overLimit = declined ? undefined : spending.reserve(paymentRequirements.payTo);
+    const refused = declined ?? overLimit;
     if (refused) {
+      if (overLimit && overLimit !== "settlement_paused") await outcomes.record("quota", overLimit);
       res.json({ success: false, network: paymentRequirements?.network, transaction: "", errorReason: refused });
       return;
     }
@@ -229,16 +283,19 @@ export function createFacilitator(config: FacilitatorConfig, options: { probe?: 
       }
     } catch (error) {
       spending.release(paymentRequirements.payTo);
+      // A scheme nobody registered also throws: that is the caller's mistake, and must not let it raise an alert.
+      await outcomes.record(/No facilitator registered/.test(String(error)) ? "rejected" : "failed", String(error));
       res.status(503).json({ success: false, network: paymentRequirements?.network, transaction: "", errorReason: String(error) });
       return;
     }
     // No transaction means nothing reached the ledger, so nothing was spent.
     if (!result.success && !result.transaction) spending.release(paymentRequirements.payTo);
     console.log(`settle ${paymentRequirements?.scheme}: ${result.success ? result.transaction : result.errorReason}`);
+    await outcomes.record(result.success ? "settled" : outcomeOf(result.errorReason), result.errorReason);
     res.json(result);
   });
 
-  return { app, feePayers, ready };
+  return { app, feePayers, ready, status };
 }
 
 /** The startup line: what this instance settles, without any key. */

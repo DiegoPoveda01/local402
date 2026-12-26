@@ -4,6 +4,24 @@ The four packages (`local402-pricing`, `local402-fx`, `local402-client` and `loc
 version from 1.0 on. `local402-facilitator`, the facilitator kit new in 1.0, is released with them under
 the same version.
 
+## local402-facilitator 1.5.0
+
+### Added
+
+- **`GET /status`**, readable from any origin: oracle age, the `exact-fx` pause, fee balances, today's settle outcomes,
+  quota use, the last settlement on the ledger, and the alerts that are up. Settle outcomes are shared through Upstash
+  Redis when `KV_REST_API_URL` is set.
+- **`exact-fx` pauses itself** when Reflector's rate is stale or unreadable, or when its fiat and exchange feeds are
+  more than 200 bps apart on the euro, and resumes by itself. `exact` keeps settling. On by default on mainnet
+  (`FX_ORACLE_GUARD`).
+- `FEE_ALERT_XLM` and `OWN_PAYEES`.
+
+### Fixed
+
+- `/ready` said `[object Object]` when an RPC read was rejected with a plain object, such as when FxPay is not on the
+  ledger. It now gives the reason.
+- A Redis request can no longer hold a response for more than 3 seconds.
+
 ## create-local402 1.1.0
 
 ### Added

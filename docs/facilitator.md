@@ -85,6 +85,9 @@ it accepts. Messages never repeat a secret key or the RPC URL, which can carry a
 | `SELLER_DAILY_FEE_XLM` | `0` (no limit) on testnet, `10` on pubnet | Fees per seller per UTC day, in XLM. |
 | `DAILY_FEE_BUDGET_XLM` | `0` (no limit) on testnet, `50` on pubnet | Fees across all sellers per UTC day, in XLM. |
 | `FEE_PER_SETTLEMENT_XLM` | `0.1` | What each settlement counts against the fee limits: the most one may cost, since a settle response does not say. |
+| `FX_ORACLE_GUARD` | `false` on testnet, `true` on pubnet | Pauses `exact-fx` while Reflector is stale, unreadable, or its two feeds disagree on the euro by more than 2%. It resumes by itself. `exact` is never paused by it. |
+| `FEE_ALERT_XLM` | twice `MIN_FEE_BALANCE_XLM` | A fee payer under this raises `fee_balance_low` on `/status`, before `/ready` fails. |
+| `OWN_PAYEES` | `PAY_TO` | Your own seller addresses, comma-separated, so `/status` can count payments to anyone else. |
 | `TRUST_PROXY` | `0` (`1` on the Local402 deployment, behind Vercel) | Proxies whose `X-Forwarded-For` the instance believes. `0` when clients connect directly. Never more than are really there: each extra one lets a client choose its own address and dodge the limits. |
 
 ## Endpoints
@@ -93,9 +96,10 @@ it accepts. Messages never repeat a secret key or the RPC URL, which can carry a
 | --- | --- |
 | `GET /health` | `200 {"status":"ok","network":...}` while the process is up. Touches nothing on the network. |
 | `GET /ready` | `200` when the RPC is healthy, every fee payer exists and holds `MIN_FEE_BALANCE_XLM`, and FxPay is on the ledger; otherwise `503` with the failing check and what to do. Cached for 15 seconds. |
+| `GET /status` | Always `200`, from any origin: the current alerts, oracle age, `exact-fx` pause, fee balances, today's settle outcomes, quota use and the last settlement on the ledger. Cached for 30 seconds. What each alert means is in the [runbook](facilitator-runbook.md#alerts). |
 | `GET /supported` | The x402 schemes, networks and fee payers it settles. |
 | `POST /verify` | x402 verify. Refusals of this instance's policy come back as `invalidReason`: `pay_to_not_allowed`, `asset_not_allowed`, `amount_below_minimum`, `unsupported_network`, `settlement_paused`, `rate_limited` (HTTP 429). A verification that fails inside x402 answers 503 with the reason. |
-| `POST /settle` | x402 settle, with the same refusals as `errorReason`, plus `seller_payment_quota_exceeded`, `seller_fee_quota_exceeded` and `daily_fee_budget_exceeded`, all before any fee is spent. The limits are counted in memory, per instance. A submission that never reached the ledger is retried once on the next fee payer. |
+| `POST /settle` | x402 settle, with the same refusals as `errorReason`, plus `seller_payment_quota_exceeded`, `seller_fee_quota_exceeded` and `daily_fee_budget_exceeded`, all before any fee is spent. While `exact-fx` is paused, both endpoints refuse it with `exact_fx_paused_oracle_stale`, `exact_fx_paused_oracle_disagreement` or `exact_fx_paused_oracle_unavailable`. The limits are counted in memory, per instance. A submission that never reached the ledger is retried once on the next fee payer. |
 | `GET /discovery/resources` | The x402 Bazaar catalog: resources that settled here and declared discovery info. |
 
 A `503` from `/ready`:

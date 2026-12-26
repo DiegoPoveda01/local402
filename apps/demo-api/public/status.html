@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Local402 · mainnet</title>
+<meta name="description" content="Local402 en mainnet: oráculo, último pago, saldo para comisiones, errores y cupo." />
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+<style>
+@font-face { font-family: Inter; src: url(/fonts/inter-latin.woff2) format("woff2"); font-weight: 100 900; font-display: swap }
+@font-face { font-family: "Instrument Serif"; src: url(/fonts/instrument-serif-latin.woff2) format("woff2"); font-display: swap }
+@font-face { font-family: "Geist Mono"; src: url(/fonts/geist-mono-latin.woff2) format("woff2"); font-weight: 100 900; font-display: swap }
+:root { --ink: #17151f; --soft: #625e70; --line: #dcdbd6; --violet: #5b3fd6; --bad: #b3261e }
+* { box-sizing: border-box; margin: 0 }
+body { background: #f4f4f2; color: var(--ink); font: 16px/1.5 Inter, system-ui, sans-serif; padding: clamp(24px, 6vw, 72px) 20px }
+main { max-width: 720px; margin: 0 auto }
+nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: clamp(40px, 9vw, 88px) }
+nav img { height: 28px; display: block }
+button { font: inherit; font-size: 14px; color: var(--soft); background: none; border: 0; cursor: pointer; padding: 8px }
+h1 { font: 400 clamp(40px, 8vw, 68px)/1.05 "Instrument Serif", Georgia, serif; letter-spacing: -.01em; text-wrap: balance }
+.bad { color: var(--bad) }
+#alerts { list-style: none; padding: 0; margin-top: 20px }
+#alerts li { color: var(--bad); padding: 6px 0; overflow-wrap: anywhere }
+dl { margin-top: 48px; border-top: 1px solid var(--line) }
+dl div { display: grid; grid-template-columns: 1fr auto; gap: 4px 24px; padding: 16px 0; border-bottom: 1px solid var(--line) }
+dt { color: var(--soft) }
+dd { font: 500 16px/1.5 "Geist Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; text-align: right }
+dd small { display: block; font-size: 13px; font-weight: 400; color: var(--soft) }
+a { color: var(--violet); text-underline-offset: 3px }
+footer { margin-top: 28px; font-size: 14px; color: var(--soft); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px }
+</style>
+</head>
+<body>
+<main>
+  <nav><a href="/" aria-label="Local402"><img src="/logo.svg" alt="Local402" /></a><button id="lang" type="button"></button></nav>
+  <h1 id="title" aria-live="polite">…</h1>
+  <ul id="alerts"></ul>
+  <dl id="rows"></dl>
+  <footer><span id="checked"></span><a id="json" href="https://mainnet.local402.xyz/facilitator/status">JSON</a></footer>
+</main>
+<script type="module">
+const URL_STATUS = "https://mainnet.local402.xyz/facilitator/status";
+const EXPLORER = "https://stellar.expert/explorer/public";
+const $ = (id) => document.getElementById(id);
+let lang = "es", data, failed = false;
+try { if (localStorage.getItem("lang") === "en") lang = "en" } catch {}
+const tr = (es, en) => (lang === "en" ? en : es);
+const number = (value, digits = 2) => Number(value).toLocaleString(lang === "en" ? "en-US" : "es-CL", { maximumFractionDigits: digits });
+const when = (iso) => new Date(iso).toLocaleString(lang === "en" ? "en-US" : "es-CL", { dateStyle: "medium", timeStyle: "short" });
+const ALERTS = {
+  oracle_stale: ["El oráculo está atrasado: exact-fx en pausa", "The oracle is stale: exact-fx is paused"],
+  oracle_disagreement: ["Los dos precios del oráculo no coinciden: exact-fx en pausa", "The oracle's two feeds disagree: exact-fx is paused"],
+  fee_balance_low: ["Queda poco XLM para comisiones", "The XLM for fees is running low"],
+  settlement_failed: ["Falló un pago en las últimas 2 horas", "A settlement failed in the last 2 hours"],
+  quota_tripped: ["Se alcanzó un cupo en las últimas 2 horas", "A quota was reached in the last 2 hours"],
+  not_ready: ["El facilitador no puede liquidar pagos", "The facilitator cannot settle payments"],
+};
+
+// Text only, never markup: some of these values come from the network.
+function el(tag, text, attributes = {}) {
+  const node = Object.assign(document.createElement(tag), attributes);
+  node.textContent = text;
+  return node;
+}
+function row(label, value, note, href) {
+  const wrap = document.createElement("div");
+  const dd = document.createElement("dd");
+  dd.append(href ? el("a", value, { href }) : value);
+  if (note) dd.append(el("small", note));
+  wrap.append(el("dt", label), dd);
+  return wrap;
+}
+
+function render() {
+  document.documentElement.lang = lang;
+  $("lang").textContent = tr("EN", "ES");
+  $("title").classList.toggle("bad", failed || Boolean(data?.alerts.length));
+  if (failed) {
+    $("title").textContent = tr("Mainnet no responde", "Mainnet is not answering");
+    $("alerts").replaceChildren();
+    return;
+  }
+  if (!data) return;
+  const { alerts, oracle, exactFx, ready, feeAlertXlm, outcomes, quota, ledger } = data;
+  $("title").textContent = alerts.length ? tr("Mainnet necesita atención", "Mainnet needs attention") : tr("Mainnet funciona", "Mainnet is up");
+  $("alerts").replaceChildren(...alerts.map(({ name, message }) => el("li", ALERTS[name] ? tr(...ALERTS[name]) : message)));
+  const none = tr("sin datos", "no data");
+  const attempts = outcomes.settled + outcomes.failed;
+  $("rows").replaceChildren(
+    row(tr("Edad del oráculo", "Oracle age"), oracle.ageSeconds === undefined ? none : `${number(oracle.ageSeconds)} s`, tr(`límite ${oracle.maxAgeSeconds} s`, `limit ${oracle.maxAgeSeconds} s`)),
+    row(tr("Diferencia entre sus dos precios del euro", "Gap between its two euro prices"), oracle.disagreementBps === undefined ? none : `${number(oracle.disagreementBps / 100)} %`, tr(`límite ${oracle.maxDisagreementBps / 100} %`, `limit ${oracle.maxDisagreementBps / 100} %`)),
+    row("exact-fx", exactFx.paused ? tr("en pausa", "paused") : tr("activo", "on")),
+    row(tr("Último pago", "Last settlement"), ledger?.last ? `${number(ledger.last.amount, 7)} ${ledger.last.asset}` : none, ledger?.last && when(ledger.last.at), ledger?.last && `${EXPLORER}/tx/${ledger.last.transaction}`),
+    ...ready.feePayers.map((payer) => row(tr("Saldo para comisiones", "Fee balance"), payer.xlm === undefined ? none : `${number(payer.xlm)} XLM`, tr(`alerta bajo ${feeAlertXlm} XLM`, `alert under ${feeAlertXlm} XLM`), `${EXPLORER}/account/${payer.address}`)),
+    row(tr("Errores hoy", "Errors today"), attempts ? `${number(outcomes.errorRate * 100, 1)} %` : "0", tr(`${outcomes.failed} de ${attempts} pagos`, `${outcomes.failed} of ${attempts} settlements`)),
+    row(tr("Cupo por vendedor hoy", "Seller quota today"), ledger ? `${quota.sellerPayments.used} / ${quota.sellerPayments.limit}` : none, tr("pagos", "settlements")),
+    row(tr("Cupo de comisiones hoy", "Fee budget today"), ledger ? `${number(quota.dailyFeesXlm.used)} / ${quota.dailyFeesXlm.limit} XLM` : none),
+    row(tr("Pagos en total", "Settlements, all time"), ledger ? number(ledger.payments) : none),
+    row(tr("Pagos a vendedores que no somos nosotros", "Settlements to sellers that are not us"), ledger ? number(ledger.paymentsToOthers) : none),
+  );
+  $("checked").textContent = `${tr("Revisado", "Checked")} ${when(data.checkedAt)}`;
+}
+
+async function load() {
+  try {
+    const response = await fetch(URL_STATUS, { signal: AbortSignal.timeout(30_000) });
+    if (!response.ok) throw new Error(String(response.status));
+    data = await response.json();
+    failed = false;
+  } catch {
+    failed = true;
+  }
+  render();
+}
+$("lang").onclick = () => {
+  lang = lang === "en" ? "es" : "en";
+  try { localStorage.setItem("lang", lang) } catch {}
+  render();
+};
+render();
+load();
+setInterval(load, 60_000);
+</script>
+</body>
+</html>

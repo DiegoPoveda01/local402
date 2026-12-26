@@ -32,7 +32,7 @@ export const FACILITATOR_PORT = 4022;
 export const APP_DEPENDENCIES = {
   "@x402/express": "2.25.0",
   express: "^5.1.0",
-  "local402-facilitator": "^1.4.0",
+  "local402-facilitator": "^1.5.0",
   "local402-server": "^1.4.0",
   tsx: "^4.20.5",
 };
