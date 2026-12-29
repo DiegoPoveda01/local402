@@ -77,8 +77,9 @@ $ npx tsx scripts/verify-receipts.ts https://mainnet.local402.xyz/receipts.csv
   [as JSON](https://mainnet.local402.xyz/facilitator/status). It shows the oracle's age, the last settlement, the fee
   balance, the error rate, the quotas, and how many payments went to payees that are not ours.
 - **Seven alerts**, each with an entry in the [runbook](facilitator-runbook.md#alerts), which also covers rotating the
-  keys. A [workflow](../.github/workflows/monitor.yml) reads the status page on a 15-minute schedule and fails when an
-  alert is on, and GitHub emails the builder.
+  keys. A [workflow](../.github/workflows/monitor.yml) reads the status page on a schedule and fails when an alert is
+  on, and GitHub emails the builder. It asks for every 15 minutes, but GitHub ran it every 3 to 11 hours from 2026-12-26
+  to 2026-12-29.
 - **`exact-fx` pauses itself** when Reflector's fiat rate is older than 900 s, the age at which quotes are already
   refused, or when its two feeds disagree on the euro by more than 200 bps, the client's overcharge bound. It resumes
   when they recover, and `exact` never stops.
@@ -119,8 +120,9 @@ has property tests, fuzzing, a scan, a threat model and an audit package (D4). T
 - FxPay's entries on mainnet expire around 2027-01-18 unless someone pays to extend them. The cost and the commands are in
   the [readiness plan](mainnet-readiness.md#1-contract-status).
 - Support is one person, best effort.
-- `local402-facilitator` 1.5.0, with the status page and the pause, runs on mainnet from this repository. It is not on
-  npm yet.
+- `local402-facilitator` 1.5.0, with the status page and the pause, runs on mainnet from this repository, and is on
+  npm since 2026-12-29.
+- The alerts are read every few hours and not every 15 minutes, so a short one can come and go without an email.
 
 **Mainnet payments to payees that are not ours, on our facilitator: 0.** The payment that went through OpenZeppelin's facilitator
 went to an account of the builder's. Every mainnet payment so far was paid by the builder.

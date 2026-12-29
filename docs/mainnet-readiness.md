@@ -75,7 +75,8 @@ builder.
 
 **Monitoring.** The [status page](https://mainnet.local402.xyz/status) shows the oracle's age, the last settlement, the
 fee balance, the error rate and the quotas. A [workflow](../.github/workflows/monitor.yml) reads it on a 15-minute
-schedule, which GitHub may delay, and a failed run emails the builder. There are seven alerts, and all of them have fired on purpose in a
+schedule, and a failed run emails the builder. GitHub really ran it every 3 to 11 hours from 2026-12-26 to 2026-12-29, so
+an alert that lasts two hours can be missed. There are seven alerts, and all of them have fired on purpose in a
 [logged run](https://github.com/DiegoPoveda01/local402/actions/runs/51902434300). `exact-fx` pauses by itself when the oracle is
 stale or its feeds disagree.
 

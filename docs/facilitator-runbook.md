@@ -67,8 +67,9 @@ Top up before `/ready` fails, not after: `/status` raises [`fee_balance_low`](#f
 `GET /status` lists the alerts that are up. The mainnet instance's are shown on
 [mainnet.local402.xyz/status](https://mainnet.local402.xyz/status). A GitHub Actions job,
 [`monitor.yml`](../.github/workflows/monitor.yml), asks for them on a 15-minute schedule and fails if there is any;
-GitHub emails the maintainer when a scheduled run fails. GitHub may start scheduled runs late or skip one under load,
-so an alert from a single event stays up for two hours. To check any instance by hand:
+GitHub emails the maintainer when a scheduled run fails. GitHub starts scheduled runs late or skips them: from
+2026-12-26 to 2026-12-29 they were 3 to 11 hours apart. An alert from a single event stays up for two hours, so the job
+can miss it. To check any instance by hand:
 
 ```bash
 node scripts/alerts/check.ts https://your-facilitator.example   # exit code 1 if an alert is up
