@@ -1,4 +1,5 @@
 import { REFLECTOR_CEX, ReflectorFiatOracle, type FiatRate, type FiatRateSource } from "@local402/pricing";
+import { message } from "./ready.js";
 
 export type FxPause = "exact_fx_paused_oracle_stale" | "exact_fx_paused_oracle_disagreement" | "exact_fx_paused_oracle_unavailable";
 
@@ -57,7 +58,7 @@ export class OracleGuard {
     try {
       rates = await Promise.all([this.fiat.getRate("EUR"), this.exchange.getRate("EURC"), this.exchange.getRate("XLM")]);
     } catch (error) {
-      return { paused: "exact_fx_paused_oracle_unavailable", error: (error instanceof Error ? error.message : String(error)).split("\n")[0].slice(0, 200) };
+      return { paused: "exact_fx_paused_oracle_unavailable", error: message(error).split("\n")[0].slice(0, 200) };
     }
     const seconds = Math.floor(this.now() / 1000);
     // The worst of the three. A date in the future is as wrong as an old one, so it counts by its distance.

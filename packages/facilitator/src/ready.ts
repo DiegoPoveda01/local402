@@ -22,7 +22,7 @@ export interface Readiness {
 }
 
 // The SDK rejects some reads with a plain `{ code, message }`, which String() turns into "[object Object]".
-const message = (error: unknown) => String((error as { message?: unknown } | undefined)?.message ?? error);
+export const message = (error: unknown) => String((error as { message?: unknown } | undefined)?.message ?? error);
 
 export function rpcProbe(server: rpc.Server): ReadinessProbe {
   return {

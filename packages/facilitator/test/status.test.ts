@@ -54,6 +54,10 @@ describe("the exact-fx pause", () => {
     expect((await recovering.state()).paused).toBeDefined();
     now += 1_000;
     expect((await recovering.state()).paused).toBeUndefined();
+
+    // The SDK rejects some reads with a plain object, and the alert has to say what it was.
+    const plain = new OracleGuard({ fiat: { getRate: () => Promise.reject({ code: -32603, message: "internal error" }) }, exchange: feed({ EURC: 1.07, XLM: 0.11 }), now: () => now });
+    expect((await plain.state()).error).toBe("internal error");
   });
 
   it("is on by default on mainnet and off on testnet", () => {
